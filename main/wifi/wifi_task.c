@@ -394,15 +394,16 @@ static void schedule_timer_callback(void *arg)
     // count 없이 배열 포인터만 전달
     bool is_sleep = is_any_sleep_schedule_active(&app_config->sleep_schedule[0]);
 
-    // 이전 상태와 달라졌을 때만(진입 또는 해제 순간에만) 1회 실행
-    if ((int)is_sleep != prev_sleep_state) {
-        if(app_config->sleep_mode == 1)
-        {
-            prev_sleep_state = (int)is_sleep;
-            ESP_LOGI(TAG, "스케줄 상태 전환 -> %s", is_sleep ? "수면 모드 진입" : "수면 모드 해제");
-            Night_Mode(is_sleep ? true : false);            
-        }
+    // 모든 모드 기준으로 LED OFF 여부 판단 (0: 켬, 1: 예약 시간만 끔, 2: 항상 끔)
+    // 모드 1에서만 prev를 갱신하면 0/2를 거쳐 1로 돌아올 때 LED가 이전 상태로 남음
+    bool led_off = (app_config->sleep_mode == 2) || (app_config->sleep_mode == 1 && is_sleep);
+
+    if ((int)led_off != prev_sleep_state) {
+        prev_sleep_state = (int)led_off;
+        ESP_LOGI(TAG, "수면 상태 전환 (mode %d) -> %s", app_config->sleep_mode, led_off ? "LED OFF" : "LED ON");
     }
+    // 매초 재적용: delta/get에서 직접 바꾼 LED가 타이머 판단과 어긋나도 1초 안에 복구 (변수 2개 대입이라 부담 없음)
+    Night_Mode(led_off);
 }
 // [단계 2] NTP 서버로부터 시간이 실제로 동기화되었을 때 호출되는 콜백 함수
 void time_sync_notification_cb(struct timeval *tv) {

@@ -584,8 +584,13 @@ void shadow_mqtt_get_accepted_rx_messege(MQTTPublishInfo_t * pPublishInfo)
     }
     // 2. 수면 모드 동기화 (desired: sleep_mode = 0)
     if (shadow_data.valid.has_sleep_mode) {
+        app_config_t* app_config = get_app_config();
         ESP_LOGI(TAG, "최신 수면 모드 적용: %d", shadow_packet_info.sleep_mode);
-        Night_Mode(shadow_packet_info.sleep_mode);
+        app_config->sleep_mode = shadow_packet_info.sleep_mode;
+        app_nvs_save_set();
+        // 1(예약)은 스케줄 타이머가 판단 (여기서 LED를 건드리면 타이머 prev 상태와 어긋남)
+        if (app_config->sleep_mode == 0 || app_config->sleep_mode == 2)
+            Night_Mode(app_config->sleep_mode == 2);
     }
 
     // 3. 필터 알림 활성화 여부 동기화 (desired: true)
@@ -595,7 +600,12 @@ void shadow_mqtt_get_accepted_rx_messege(MQTTPublishInfo_t * pPublishInfo)
         set_filter_alert_enabled(shadow_packet_info.filter_alert_enabled);                 
     }
     if (shadow_data.valid.has_sleep_schedule) {
-        ESP_LOGI(TAG, "수면 스케줄 적용 (슬롯 %d개)", shadow_packet_info.sleep_schedule_count);
+        app_config_t* app_config = get_app_config();
+        uint8_t count = shadow_packet_info.sleep_schedule_count;
+        ESP_LOGI(TAG, "수면 스케줄 적용 (슬롯 %d개)", count);
+        memset(app_config->sleep_schedule, 0, sizeof(app_config->sleep_schedule));
+        memcpy(app_config->sleep_schedule, shadow_packet_info.sleep_schedule, sizeof(sleep_schedule_slot_t) * count);
+        app_nvs_save_set();
     }
 // 4. Pallo Release 동기화
     if (shadow_data.valid.has_pallo_release) {
