@@ -14,7 +14,7 @@
 #include "app_led.h"
 #include "ble_task.h"
 #include "app_config_flash.h"
-
+#include "opmode_task.h"
 static const char* TAG = __FILE__;
 
 #define USER_CONFIG_EXAMPLE_WIFI_SSID "iptime_lab0"
@@ -297,12 +297,112 @@ uint16_t wifi_scan_start(void)
     return total_found_count;
 }
 
-
+static esp_timer_handle_t schedule_check_timer = NULL;
 bool time_sync_flag = false;
 void rtc_init_nvs_save_set(uint32_t date);
+
+
+
+
 bool time_sync_get(void)
 {
     return time_sync_flag;
+}
+/**
+ * @brief 현재 ESP32 RTC 시간을 읽어 등록된 모든 sleep_schedule 중 활성화된 스케줄이 있는지 확인
+ */
+/**
+ * @brief 단일 슬롯이 현재 RTC 시간 기준 활성 상태인지 확인
+ * @note  days_of_week 비트맵 기준: bit 0 = 일요일(0), bit 1 = 월요일(1), ..., bit 6 = 토요일(6)
+ */
+bool is_sleep_schedule_slot_active(const sleep_schedule_slot_t *slot, const struct tm *now)
+{
+    if (slot == NULL || now == NULL || !slot->enabled) {
+        return false;
+    }
+
+    int now_mins   = now->tm_hour * 60 + now->tm_min;
+    int start_mins = slot->start_hour * 60 + slot->start_minute;
+    int end_mins   = slot->end_hour * 60 + slot->end_minute;
+
+    // 1. 시작 == 종료인 경우 비활성 처리
+    if (start_mins == end_mins) {
+        return false;
+    }
+
+    // 2. 당일 내 구간 (예: 09:00 ~ 18:00)
+    if (start_mins < end_mins) {
+        if ((slot->days_of_week & (1 << now->tm_wday)) == 0) {
+            return false;
+        }
+        return (now_mins >= start_mins && now_mins < end_mins);
+    }
+    // 3. 자정을 넘기는 야간 구간 (예: 22:00 ~ 07:00)
+    else {
+        // [구간 A] 자정 이전 (22:00 ~ 23:59) -> "오늘" 요일 비트 확인
+        if (now_mins >= start_mins) {
+            return ((slot->days_of_week & (1 << now->tm_wday)) != 0);
+        }
+        // [구간 B] 자정 이후 (00:00 ~ 06:59) -> "어제" 요일 비트 확인
+        else if (now_mins < end_mins) {
+            int yesterday_wday = (now->tm_wday + 6) % 7;
+            return ((slot->days_of_week & (1 << yesterday_wday)) != 0);
+        }
+    }
+
+    return false;
+}
+
+/**
+ * @brief 현재 ESP32 RTC 시간을 읽어 전체 슬롯(MAX_SLEEP_SCHEDULES) 중 enabled=true이면서 활성 시간인 스케줄이 있는지 확인
+ */
+bool is_any_sleep_schedule_active(const sleep_schedule_slot_t *slots)
+{
+    if (slots == NULL) {
+        return false;
+    }
+
+    time_t now_ts = 0;
+    struct tm timeinfo = {0};
+    time(&now_ts);
+    localtime_r(&now_ts, &timeinfo);
+
+    // SNTP 시간 동기화가 아직 안 된 상태(연도가 2020년 미만) 방어
+    if (timeinfo.tm_year < (2020 - 1900)) {
+        return false;
+    }
+
+    for (uint8_t i = 0; i < MAX_SLEEP_SCHEDULES; i++) {
+        // enabled가 false면 즉시 스킵
+        if (!slots[i].enabled) {
+            continue;
+        }
+
+        if (is_sleep_schedule_slot_active(&slots[i], &timeinfo)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 주기적으로 스케줄을 검사할 타이머 콜백 (1초 주기)
+static void schedule_timer_callback(void *arg)
+{
+    static int prev_sleep_state = -1; // -1: 초기 미설정 상태
+    app_config_t* app_config = get_app_config();
+    // count 없이 배열 포인터만 전달
+    bool is_sleep = is_any_sleep_schedule_active(&app_config->sleep_schedule[0]);
+
+    // 이전 상태와 달라졌을 때만(진입 또는 해제 순간에만) 1회 실행
+    if ((int)is_sleep != prev_sleep_state) {
+        if(app_config->sleep_mode == 1)
+        {
+            prev_sleep_state = (int)is_sleep;
+            ESP_LOGI(TAG, "스케줄 상태 전환 -> %s", is_sleep ? "수면 모드 진입" : "수면 모드 해제");
+            Night_Mode(is_sleep ? true : false);            
+        }
+    }
 }
 // [단계 2] NTP 서버로부터 시간이 실제로 동기화되었을 때 호출되는 콜백 함수
 void time_sync_notification_cb(struct timeval *tv) {
@@ -345,6 +445,24 @@ void time_sync_notification_cb(struct timeval *tv) {
     rtc_init_nvs_save_set(bcd_date);
     time_sync_flag = true;
 
+    // 1. 아직 타이머가 생성되지 않았다면 최초 1회 생성
+    if (schedule_check_timer == NULL) {
+        const esp_timer_create_args_t timer_args = {
+            .callback = &schedule_timer_callback,
+            .name = "sched_chk_tmr"
+        };
+        ESP_ERROR_CHECK(esp_timer_create(&timer_args, &schedule_check_timer));
+    }
+
+    // 2. SNTP는 주기적 재동기화 시에도 콜백이 다시 불리므로, 이미 돌고 있으면 중복 시작 방지!
+    if (!esp_timer_is_active(schedule_check_timer)) {
+        // 10초(10,000,000 us) 또는 1분(60,000,000 us) 주기로 시작
+        ESP_ERROR_CHECK(esp_timer_start_periodic(schedule_check_timer, 1 * 1000 * 1000));
+        ESP_LOGI(TAG, "스케줄 감시 타이머 시작됨");
+    }
+
+    // 3. 타이머 주기를 기다리지 않고 동기화 직후 즉시 1회 스케줄 체크 실행
+    //schedule_timer_callback(NULL);
 }
 
 // [단계 1] 와이파이 연결 성공 시 호출할 SNTP 초기화 함수

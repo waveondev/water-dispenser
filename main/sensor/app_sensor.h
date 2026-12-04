@@ -2,7 +2,7 @@
 #define __APP_SENSOR_H__
 
 #include "esp_log.h"
-bool sensor_init(void);
+bool sensor_init(bool qc_mode);
 typedef enum 
     {
       SYSRANGE_START                              = 0x00,

@@ -8,7 +8,10 @@
 typedef enum{
     CURRUNT_MODE,
     FILTER_ALERT_ENABLE,
+    ACCESS_RSSI_ENABLED,    
+    PALLO_RELEASE,
     SLEEP_MODE,
+    SLEEP_SCHEDULE,        // 👈 추가된 열거형 항목
     TARE_REQUEST,
     WATER_FILETER_RESET,
     DEBRIS_FILTER_RESET,

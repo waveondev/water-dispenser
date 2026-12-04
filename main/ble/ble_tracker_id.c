@@ -54,6 +54,7 @@ void dump_tracker_device_info(const char* label, const Tracker_Device_t* dev)
     ESP_LOGI(TAG," total_Device_Time : %ld", dev->total_Device_Time);
     ESP_LOGI(TAG," Device_Time       : %ld", dev->Device_Time);
     ESP_LOGI(TAG," Disable_Time      : %ld", dev->Disable_Time);
+    ESP_LOGI(TAG," detect_time       : %ld", dev->detect_time);
     ESP_LOGI(TAG," diff_Time         : %ld", dev->diff_Time);
     ESP_LOGI(TAG," Enable            : %ld", dev->Enable);
     ESP_LOGI(TAG," Water_intake      : %ld", dev->Water_intake);
@@ -67,14 +68,8 @@ void dump_tracker_device_info(const char* label, const Tracker_Device_t* dev)
     ESP_LOGI(TAG," rssi             : %d", dev->dev_info.rssi);
 
     ESP_LOGI(TAG,"-----------------------------");
-    uint8_t addr_buf[6];
-    memcpy(addr_buf,dev->dev_info.addr,sizeof(addr_buf));
-    for (int i = 0; i < 3; i++) {
-        uint8_t temp =addr_buf[i];
-        addr_buf[i] = addr_buf[5 - i];
-        addr_buf[5 - i] = temp;
-    }    
-    client_info_t* client = get_conn_client_by_mac(addr_buf);
+
+    client_info_t* client = get_conn_client_by_mac(dev->dev_info.addr);
     if(client != NULL)
     {
 
@@ -162,9 +157,8 @@ void Tracker_waterintake_end(uint32_t Weight)
 
             ESP_LOGI(TAG,"[%s] 마신 시간(diff): %ld ms | 분배된 물: %ld ml\n", 
                    Tracker_Device[i]->Device_ID, Tracker_Device[i]->diff_Time, allocated_water);
-            Tracker_Device[i]->Water_intake += allocated_water;
+            Tracker_Device[i]->Water_intake = allocated_water;
             // 사용이 끝났으므로 다음 턴을 위해 클리어
-            Tracker_Device[i]->diff_Time = 0;
         }
     }
     ESP_LOGI(TAG,"=====================================================\n");
@@ -200,7 +194,7 @@ Tracker_Device_t* Tracker_Diff_get_device(int i)
     // 🌟 배열을 처음부터 끝까지 스캔하며 중복 검사 및 빈자리 탐색
     // 1. 자리가 채워져 있는 경우 -> ID 중복 검사 수행
     if (Tracker_Device[i] != NULL) {
-        if(Tracker_Device[i]->Enable != 0)
+        if(Tracker_Device[i]->Water_intake != 0)
         {
             return Tracker_Device[i];
         }
@@ -218,8 +212,11 @@ void Tracker_In_ID(dev_info_t* dev_info, char* Tracker_ID)
 #endif
     if(Tracker_target != NULL)
     {
+        if(Tracker_target->Enable == 0)
+            Tracker_target->detect_time = 50;
         Tracker_target->Enable = 1;
         Tracker_target->Disable_Time = 0;
+
         memcpy(&Tracker_target->dev_info,dev_info,sizeof(dev_info_t));
         return;
     }
@@ -257,6 +254,7 @@ void Tracker_In_ID(dev_info_t* dev_info, char* Tracker_ID)
             p_dev->dev_info.addr[5]
             );
     p_dev->Enable = 1;
+    p_dev->detect_time = 50;
     // 4. 전역 배열에 등록
     Tracker_Device[target_index] = p_dev;
     ESP_LOGI(TAG,"장치 [%s] 생성 완료 \n", p_dev->Device_ID);
@@ -281,7 +279,7 @@ bool GetTracker_Id_active(void)
     for (int i = 0; i < TRACKER_DEVICE_MAX; i++) {
         if(Tracker_Device[i] != NULL)
         {
-            if(Tracker_Device[i]->Enable)
+            if(Tracker_Device[i]->Enable && Tracker_Device[i]->detect_time == 0)
             {
                 return true;
             }
@@ -315,8 +313,11 @@ void vTrackerCaptureTask(void *pvParameters)
             {
                 if(Tracker_Device[i]->Enable)
                 {
-                    Tracker_Device[i]->Disable_Time += 100;
-                    if(Tracker_Device[i]->Disable_Time >= 5000)
+                    if(Tracker_Device[i]->detect_time)
+                        Tracker_Device[i]->detect_time -= 1;
+
+                    Tracker_Device[i]->Disable_Time += 1;
+                    if(Tracker_Device[i]->Disable_Time >= 50)
                     {
                         Tracker_Device_disable(i);
                     }  

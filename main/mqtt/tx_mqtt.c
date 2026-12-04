@@ -58,7 +58,7 @@ static cJSON* Get_cJSON_Header(messege_tx_mqtt_cmd_e cmd,  tracker_mqtt_packet_t
         cJSON_AddStringToObject(root, "id", buffer); /* 실제로는 uuid 생성 함수 사용 */
 
         cJSON_AddStringToObject(root, "env", app_config->env_mode);
-        cJSON_AddStringToObject(root, "device_type", "tracker"); 
+        cJSON_AddStringToObject(root, "device_type", "pallo"); 
     }
     else
     {
@@ -99,6 +99,10 @@ static cJSON* Get_cJSON_Header(messege_tx_mqtt_cmd_e cmd,  tracker_mqtt_packet_t
         case TRACKER_MESSEGE_HEALTH:
             cJSON_AddStringToObject(root, "event_type", "health");
         break;
+        case TRACKER_MESSEGE_BUTTON:
+            cJSON_AddStringToObject(root, "event_type", "button");
+        break;
+        
         default:
         cJSON_Delete(root);
         return NULL;
@@ -594,7 +598,7 @@ static cJSON* Get_cJSON_Data_for_Tracker(messege_tx_mqtt_cmd_e cmd, tracker_mqtt
     switch(cmd)
     {
         case TRACKER_MESSEGE_ACTIVITY:
-            snprintf(dynamicMacStr, sizeof(dynamicMacStr), "TRACKER_%02X%02X%02X%02X%02X%02X",
+            snprintf(dynamicMacStr, sizeof(dynamicMacStr), "PALLO_%02X%02X%02X%02X%02X%02X",
             tracker_mqtt_packet->mac[0], tracker_mqtt_packet->mac[1], tracker_mqtt_packet->mac[2],
              tracker_mqtt_packet->mac[3], tracker_mqtt_packet->mac[4], tracker_mqtt_packet->mac[5]);
             cJSON_AddStringToObject(data_obj, "tracker_id", dynamicMacStr); // 예: "TRACKER_AABBCCDDEEFF"        
@@ -682,7 +686,7 @@ static cJSON* Get_cJSON_Data_for_Tracker(messege_tx_mqtt_cmd_e cmd, tracker_mqtt
 
             // 4. T-100 전용 헬스 필드 (T-100 §3.4 명세)
             cJSON_AddNumberToObject(data_obj, "battery_pct", packet->health_data_res.Bat_Level);
-            
+            cJSON_AddNumberToObject(data_obj, "led_color", packet->button_event_t.color);
             // fw_version 포맷팅 ("v1.0.4")
             char fw_str[16];
             snprintf(fw_str, sizeof(fw_str), "v%u.%u.%u", 
@@ -693,6 +697,13 @@ static cJSON* Get_cJSON_Data_for_Tracker(messege_tx_mqtt_cmd_e cmd, tracker_mqtt
 
             // 게이트웨이가 측정해 준 BLE RSSI (옵션 필드)
             cJSON_AddNumberToObject(data_obj, "gateway_rssi_dbm", packet->health_data_res.target_rssi);
+            break;
+        }
+ 
+        case TRACKER_MESSEGE_BUTTON:
+        {
+            cJSON_AddNumberToObject(data_obj, "press_type", packet->button_event_t.press_type);
+            cJSON_AddNumberToObject(data_obj, "led_color", packet->button_event_t.color);
             break;
         }
 
@@ -875,6 +886,9 @@ void Send_cJSON_Messege_for_tracker(tracker_mqtt_packet_t* tracker_mqtt_packet)
             break;            
             case TRACKER_MESSEGE_HEALTH:
                 snprintf(pub_topic,sizeof(pub_topic),TRACKER_TX_TOPIC_HEALTH,dynamicMacStr);
+            break;
+            case TRACKER_MESSEGE_BUTTON:
+                snprintf(pub_topic,sizeof(pub_topic),TRACKER_TX_TOPIC_BUTTON,dynamicMacStr);
             break;
             default:
                 pubTopic = NULL;

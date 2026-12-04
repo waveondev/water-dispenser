@@ -44,11 +44,11 @@ void Sensor_task(void *pvParameter)
     
 }
 
-bool sensor_init(void)
+bool sensor_init(bool qc_mode)
 {
     static uint8_t ucParameterToPass;
 
-    HX711_task_init();
+    HX711_task_init(qc_mode);
     #if 1
     if (xTaskCreate(
             Sensor_task,                  // 태스크 함수

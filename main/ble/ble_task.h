@@ -25,6 +25,7 @@ typedef struct {
     /* [Group 1] 4바이트 정렬 멤버 (총 28 바이트) */
     TimerHandle_t xMotionTimer;     // 4B (Offset 0)
     TimerHandle_t xtimer;           // 4B (Offset 4)
+    TimerHandle_t xHealthTimer;           // 4B (Offset 4)    
     uint32_t timer_count;           // 4B (Offset 8)
     uint32_t first_delay_ms;        // 4B (Offset 12)
     uint32_t send_point;            // 4B (Offset 16)
@@ -45,14 +46,18 @@ typedef struct {
 } client_info_t;
 /* Attributes State Machine */
 void ble_advertising_reset(bool state);
-void client_terminate(void);
+void client_terminate_all(void);
+void client_terminate(uint8_t* mac);
+bool Black_check(uint8_t* mac);
+void black_list_init(uint8_t* mac, uint32_t sec);
 uint16_t GetHandle(uint8_t index);
 void print_connected_clients(void);
 bool ble_send_data_to_queue(uint16_t* conn_handle, uint16_t* attribute_handle,const uint8_t *data, uint16_t len);
 void Motion_Timer_Set(const uint8_t *mac, bool state);
+void Health_Timer_Set(const uint8_t *mac, bool state);
 void ble_task_init(bool qc);
 void motion_msg_send(uint16_t conn_handle, uint16_t attribute_handle , uint8_t cmd,uint8_t sub_cmd);
 void Tracker_All_Send(uint8_t cmd, uint8_t sub_cmd);
-uint16_t get_conn_handle_by_mac(const uint8_t *mac);
+
 client_info_t* get_conn_client_by_mac(const uint8_t *mac);
 #endif

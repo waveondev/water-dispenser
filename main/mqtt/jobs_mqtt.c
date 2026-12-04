@@ -196,7 +196,8 @@ void jobs_mqtt_rx_message(MQTTPublishInfo_t * pPublishInfo)
             if(ap_info.rssi < -80)
             {
                 fota_job_info_free(&job_info);    
-                Jobs_mqtt_send(FAILED_LOW_RSSI);         
+                Jobs_mqtt_send(FAILED_LOW_RSSI);    
+                free(Payload);     
                 return;
             }
             #endif

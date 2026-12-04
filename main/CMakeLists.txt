@@ -63,8 +63,8 @@ idf_component_register(
 # 전역 프로젝트 매크로 정의
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     WATER_MAJOR=1
-    WATER_MINOR=1
-    WATER_PATCH=8
+    WATER_MINOR=2
+    WATER_PATCH=5
     MOTOR_I2C_MODE=0
     JIGMODE=0
 )

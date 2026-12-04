@@ -25,9 +25,12 @@ void print_mac_address(void)
     }
 
     // 1. 일반적인 콜론(:) 형태 출력
-    ESP_LOGI("MAC", "Wi-Fi STA MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+    APP_String_printf("MAC: %02X:%02X:%02X:%02X:%02X:%02X\r\n",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
+    // 1. 일반적인 콜론(:) 형태 출력
+    APP_String_printf("VERSION : v%d.%d.%d\r\n",
+             WATER_MAJOR, WATER_MINOR, WATER_PATCH);
 
     char mac_str[13];
     snprintf(mac_str, sizeof(mac_str), "%02X%02X%02X%02X%02X%02X",
@@ -155,7 +158,7 @@ BaseType_t prvDebugformationCommand( char *pcWriteBuffer, size_t xWriteBufferLen
 			{
 				led_status_print();
 			}	
-			else if (!strncmp(ag[1], "mac", 3))
+			else if (!strncmp(ag[1], "ver", 3))
 				print_mac_address();
 			/* There are more parameters to return after this one. */
 //			pcWriteBuffer[ 0 ] = 0x00;

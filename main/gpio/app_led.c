@@ -106,25 +106,25 @@ bool Pump_error_enable(void)
 void led_status_print(void)
 {
     if(Beacon_enable())
-        ESP_LOGI(TAG, "beacon_enable");    
+        APP_String_printf("beacon_enable\r\n");    
     if(Pump_error_enable())
-        ESP_LOGI(TAG, "Pump_error_enable");
+        APP_String_printf( "Pump_error_enable\r\n");
     if(Filter_debris_enable())
-        ESP_LOGI(TAG, "Filter_debris_enable");
+        APP_String_printf( "Filter_debris_enable\r\n");
     if(Filter_water_enable())
-        ESP_LOGI(TAG, "Filter_water_enable");     
+        APP_String_printf( "Filter_water_enable\r\n");     
     if(Loadcell_error_enable())
-        ESP_LOGI(TAG, "Loadcell_error_enable");
+        APP_String_printf( "Loadcell_error_enable\r\n");
     if(Water_empty_enable())
-        ESP_LOGI(TAG, "Water_empty_enable");
+        APP_String_printf( "Water_empty_enable\r\n");
     if(Water_low_enable())
-        ESP_LOGI(TAG, "Water_low_enable");    
+        APP_String_printf( "Water_low_enable\r\n");    
     if(pairing_enable())
-        ESP_LOGI(TAG, "pairing_enable");
+        APP_String_printf( "pairing_enable\r\n");
     if(hardware_error_enable())
-        ESP_LOGI(TAG, "hardware_error_enable");      
+        APP_String_printf( "hardware_error_enable\r\n");      
     if(ota_enable())
-        ESP_LOGI(TAG, "ota_enable");        
+        APP_String_printf( "ota_enable\r\n");        
         
 }
 
@@ -400,7 +400,7 @@ static void LED_task(void *pvParameter)
    
         if(DBG_Resister->led)
         {
-                Breathing_LED();
+            Breathing_LED();
         }
         else
         {
@@ -431,7 +431,7 @@ static void LED_task(void *pvParameter)
                     default: break;
                 }
             }
-#endif         
+       
             else if(IR_enable())
             {
                 set_rgb_len_no_Breathing(0,0,255,0);
@@ -440,7 +440,14 @@ static void LED_task(void *pvParameter)
             {
                 set_rgb_len_no_Breathing(0,255,0,0);
             }
-            else if (ota_enable()) {
+            else 
+#endif      
+            //if(LED_brightness_value == 0)
+            {
+                //set_rgb_len_no_Breathing(0,0,0,0); 
+            }
+
+            if (ota_enable()) {
                 Breathing_Setup(1,2,0,LED_brightness_value,COLOR_W100_LIGHT_YELLOW);
                 Breathing_LED();
             }                  
@@ -487,7 +494,7 @@ static void LED_task(void *pvParameter)
             else
             {
                 switch(last_op_mode) {
-                    case OP_MODE_NORMAL: set_rgb_len_no_Breathing(COLOR_W100_WHITE); break;
+                    case OP_MODE_NORMAL: sleep_mode ? set_rgb_len_no_Breathing(COLOR_W100_OFF) : set_rgb_len_no_Breathing(COLOR_W100_WHITE); break;
                     case OP_MODE_SLEEP:  set_rgb_len_no_Breathing(COLOR_W100_OFF); break;
                     default: set_rgb_len_no_Breathing(COLOR_W100_OFF); break;
                 }

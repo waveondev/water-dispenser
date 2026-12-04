@@ -88,8 +88,6 @@ void Setting_callback(Motion_Packet_t* Motion_Packet)
         case IR_SetValue:
             Motion_Packet_buf.event_code = SETTING_RESPONSE;
             Motion_Packet_buf.setting_res.cmd_type = IR_SetValue;
-            app_config->tof_sense_threshold_l = Motion_Packet->setting_req.IR_set_value.IR_Left;
-            app_config->tof_sense_threshold_r = Motion_Packet->setting_req.IR_set_value.IR_Right;         
 
             ble_send_data_to_queue(NULL,NULL,(uint8_t*)&Motion_Packet_buf,sizeof(Motion_Packet_t));     
         break;      

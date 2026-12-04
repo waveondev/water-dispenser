@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+				void ir_calibration_enable(int dest);
 			esp_err_t TPL0401_SetValue(int value);
 BaseType_t prvSetInformationCommand( char *pcWriteBuffer, size_t xWriteBufferLen, const char *pcCommandString )
 {
@@ -123,19 +124,19 @@ BaseType_t prvSetInformationCommand( char *pcWriteBuffer, size_t xWriteBufferLen
 			{
                 wifi_scan_start();
             }	
-			else if (!strncmp(ag[1], "ircal", 5))
+			else if (!strncmp(ag[1], "ircala", 6))
 			{
-				void ir_calibration_enable(int dest);
+
 				ir_calibration_enable(0x03);
 			}			
 			else if (!strncmp(ag[1], "ircall", 6))
 			{
-				void ir_calibration_enable(int dest);
+
 				ir_calibration_enable(0x02);
 			}
 			else if (!strncmp(ag[1], "ircalr", 6))
 			{
-				void ir_calibration_enable(int dest);
+
 				ir_calibration_enable(0x01);
 			}			
 

@@ -28,11 +28,12 @@
 #define TRACKER_TX_TOPIC_DIAGNOSTICS   TRACKER_TOPIC_HEADER "_%s/diagnostics"
 
 #define TRACKER_TX_TOPIC_HEALTH        TRACKER_TOPIC_HEADER "_%s/health"
-
+#define TRACKER_TX_TOPIC_BUTTON        TRACKER_TOPIC_HEADER "_%s/button"
 
 
 #define AWS_RX_TOPIC_JOBS_NEXT_GET_ACCEPTED "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/jobs/$next/get/accepted"
 #define AWS_RX_TOPIC_SHADOW_GET_ACCEPTED    "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/shadow/get/accepted"
+#define AWS_RX_TOPIC_SHADOW_GET_REJECTED    "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/shadow/get/rejected"
 #define AWS_RX_TOPIC_JOBS_NOTIFY            "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/jobs/notify-next"
 #define AWS_RX_TOPIC_SHADOW_DELTA           "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/shadow/update/delta"
 #define AWS_RX_TOPIC_SHADOW_UPDATE_ACCEPTED "$aws/things/" CONFIG_DEVICE_PREFIX "_%s/shadow/update/accepted"

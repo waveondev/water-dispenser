@@ -526,14 +526,11 @@ void BLE_Receive_data(uint8_t* mac, uint8_t* data, uint16_t len)
                 uint8_t* client_data = client->data;
                 uint32_t send_count = client->send_point;
         
-                if(tracker_mqtt_queue_send(TRACKER_MESSEGE_ACTIVITY,mac, Motion_Packet,send_count,client_data,client->total_point,client->send_point, client->start_res.motion_start_res.non_save_points) == NULL)
-                {
-                    free(client->data);
-                }
-                
-                
+                tracker_mqtt_queue_send(TRACKER_MESSEGE_ACTIVITY,mac, Motion_Packet,send_count,client_data,client->total_point,client->send_point, client->start_res.motion_start_res.non_save_points);
+
+                free(client->data);
                 client->data = NULL;
-                //client->total_point = 0;
+
                 client->input_count  = 0;
                 client->send_point = 0;    
                          
@@ -544,6 +541,7 @@ void BLE_Receive_data(uint8_t* mac, uint8_t* data, uint16_t len)
             else
                 Motion_Timer_Set(mac, true);
         break;
+
         case HEALTH_DATA_RESPONSE:
                     // event_code 및 health_data_res 내부 구조체 포인터
                 // health_data_res 구조체 직접 접근
@@ -573,7 +571,7 @@ void BLE_Receive_data(uint8_t* mac, uint8_t* data, uint16_t len)
                 ESP_LOGI(TAG,"  |- BLE Error   : %u", Motion_Packet->health_data_res.fault_flag.bit.BLE_Err);
                 ESP_LOGI(TAG,"  |- Storage Err : %u", Motion_Packet->health_data_res.fault_flag.bit.storage);
                 ESP_LOGI(TAG,"  |- Reset Reason: %u", Motion_Packet->health_data_res.fault_flag.bit.reset_reason);
-                
+                ESP_LOGI(TAG,"  |- color       : %u", Motion_Packet->health_data_res.color);
                 ESP_LOGI(TAG,"\n=====================================================\n\n");
                 if(Motion_Packet->health_data_res.fault_flag.bit.Bat_Status == 2 || Motion_Packet->health_data_res.fault_flag.bit.storage ||
                 Motion_Packet->health_data_res.fault_flag.bit.BLE_Err || Motion_Packet->health_data_res.fault_flag.bit.IMU_Err ||
@@ -585,6 +583,9 @@ void BLE_Receive_data(uint8_t* mac, uint8_t* data, uint16_t len)
                 
 
         break;
+        case BUTTON_EVENT:
+                tracker_mqtt_queue_send(TRACKER_MESSEGE_BUTTON,mac, Motion_Packet,0,NULL,0,0,0);
+        break;        
         case LSM6_DATA_RESPONSE:
                 ESP_LOGI(TAG,"--- Sensor Raw Data ---\n");
                 Sensor_RawData_t* sensor = (Sensor_RawData_t*)Motion_Packet->lsm6_data_req_res.data;
@@ -601,6 +602,7 @@ void BLE_Receive_data(uint8_t* mac, uint8_t* data, uint16_t len)
                 ESP_LOGI(TAG,"-----------------------\n");
         break;
         case TIME_REQUEST:
+            Health_Timer_Set(mac,true);
             motion_msg_send(client->conn_handle,client->attribute_handle,TIME_RESPONSE,0); 
         break;
         case PING_REQUEST:

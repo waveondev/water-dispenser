@@ -55,6 +55,13 @@ static int start_count = 1;
 static int start_off_time = 90;
 static int start_on_time = 5000;
 static uint32_t empty_count = 0;
+void water_empty_count_clear(void)
+{
+    empty_count = 0;
+    led_bit_disable(WATER_EMPTY_BIT);
+    water_fault_disable(WATER_EMPTY_FAULT);
+  
+}
 void motor_start_set(int count,int off_time, int on_time)
 {
     start_count = count ;
@@ -193,7 +200,7 @@ static void motor_boost_task(void *pvParameters)
         if(current_target_percentage != 0)
         #endif
         {
-            if(GetMotor_adc() < 250)
+            if(GetMotor_adc() < 200)
             {
                 if(empty_count < 10)
                 {
@@ -212,15 +219,21 @@ static void motor_boost_task(void *pvParameters)
             }                
             if(empty_count >= 5)
             {
-                //물없음
-                led_bit_enable(WATER_EMPTY_BIT);
-                water_fault_enable(WATER_EMPTY_FAULT);      
+
+                if(!led_bit_status(WATER_EMPTY_BIT))
+                {
+                    led_bit_enable(WATER_EMPTY_BIT);
+                    water_fault_enable(WATER_EMPTY_FAULT);
+                }       
             }
             else
             {
-                led_bit_disable(WATER_EMPTY_BIT);
-                water_fault_disable(WATER_EMPTY_FAULT); 
-            }
+                if(led_bit_status(WATER_EMPTY_BIT))
+                {
+                    led_bit_disable(WATER_EMPTY_BIT);
+                    water_fault_disable(WATER_EMPTY_FAULT);
+                }                    
+            }            
         }
     }
 }

@@ -61,6 +61,9 @@ static esp_timer_handle_t Mac_sending_timer;
 static esp_timer_handle_t Registation_timer;
 // NimBLE 예제에 정의된 주소 출력 함수
 static volatile bool g_is_connecting = false; // 연결 진행 중 상태 플래그
+
+client_info_t connected_clients[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+
 static void print_addr(const void *addr)
 {
     const uint8_t *u8p = addr;
@@ -91,12 +94,12 @@ static void ble_spp_client_scan(void)
 
     memset(&disc_params, 0, sizeof(disc_params));
     disc_params.filter_duplicates = 0; 
-    disc_params.passive = 0;           // Active 스캔 필수 (이름 요청용)
+    disc_params.passive = 1;           // Active 스캔 필수 (이름 요청용)
 
     // 🔴 [수정] 500ms 비콘 스캔을 위한 타이밍 최적화
     // interval과 window를 같게 설정하면 ESP32가 쉬지 않고 100% 확률로 계속 스캔 대기를 합니다.
-    disc_params.itvl = 160;   // 32 * 0.625ms = 20ms
-    disc_params.window = 160; // 20ms (100% Duty Cycle)
+    disc_params.itvl = 32;   // 32 * 0.625ms = 20ms
+    disc_params.window = 32; // 20ms (100% Duty Cycle)
 
         int rc = ble_gap_disc(
             own_addr_type,
@@ -175,6 +178,8 @@ static void ble_spp_server_advertise(void)
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
     adv_params.itvl_max = BLE_GAP_ADV_ITVL_MS(40);
     adv_params.itvl_min = BLE_GAP_ADV_ITVL_MS(20);
+
+    
     adv_params.filter_policy = BLE_HCI_ADV_FILT_NONE;
 
     rc = ble_gap_adv_start(
@@ -189,8 +194,6 @@ static void ble_spp_server_advertise(void)
 }
 
 
-
-client_info_t connected_clients[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
 
 
 uint16_t GetHandle(uint8_t index)
@@ -215,12 +218,12 @@ void print_connected_clients(void)
                     "xtimer=%p",
                     i,
                     client->conn_handle,
-                    client->mac_addr[5],
-                    client->mac_addr[4],
-                    client->mac_addr[3],
-                    client->mac_addr[2],
-                    client->mac_addr[1],
                     client->mac_addr[0],
+                    client->mac_addr[1],
+                    client->mac_addr[2],
+                    client->mac_addr[3],
+                    client->mac_addr[4],
+                    client->mac_addr[5],
                     (unsigned long)client->timer_count,
                     (void *)client->xMotionTimer,
                     (void *)client->xtimer);
@@ -234,6 +237,45 @@ static void Tracker_Motion_retry(TimerHandle_t xTimer) {
             motion_msg_send(connected_clients[i].conn_handle,connected_clients[i].attribute_handle,MOTION_START_REQUEST,2);
             break; 
         }
+    }
+}
+
+
+void Health_Timer_Set(const uint8_t *mac, bool state)
+{
+    if (mac == NULL) return;
+
+    client_info_t *client = NULL;
+
+    // 1. MAC 주소로 해당 클라이언트 검색
+    for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
+        if (connected_clients[i].is_connected && 
+            memcmp(connected_clients[i].mac_addr, mac, 6) == 0) {
+            
+            client = &connected_clients[i]; 
+            break; // 찾았으므로 루프 탈출
+        }
+    }
+
+    // 2. 클라이언트를 찾지 못한 경우 방어
+    if (client == NULL) {
+        ESP_LOGW("TIMER", "일치하는 MAC 주소의 클라이언트를 찾을 수 없습니다.");
+        return;
+    }
+
+    // 3. 타이머 객체 존재 여부 확인
+    if (client->xHealthTimer == NULL) {
+        ESP_LOGE("TIMER", "타이머 핸들이 NULL입니다.");
+        return;
+    }
+
+    xTimerStop(client->xHealthTimer, 0);
+
+    if (state == true) {
+        xTimerStart(client->xHealthTimer, 0);
+        ESP_LOGI("TIMER", "Handle %d 클라이언트의 Health 타이머 시작", client->conn_handle);
+    } else {
+        ESP_LOGI("TIMER", "Handle %d 클라이언트의 Health 타이머 중지", client->conn_handle);
     }
 }
 void Motion_Timer_Set(const uint8_t *mac, bool state)
@@ -273,6 +315,8 @@ void Motion_Timer_Set(const uint8_t *mac, bool state)
         ESP_LOGI("TIMER", "Handle %d 클라이언트의 Motion 타이머 중지", client->conn_handle);
     }
 }
+
+
 void Tracker_All_Send(uint8_t cmd, uint8_t sub_cmd)
 {
     for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
@@ -284,6 +328,16 @@ void Tracker_All_Send(uint8_t cmd, uint8_t sub_cmd)
 }
 #include "esp_random.h"
 
+static void Health_send(TimerHandle_t xTimer) {
+    for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
+        // 타이머 핸들이 일치하고, 현재 해당 기기가 실제로 연결되어 있는지 확인
+        if (connected_clients[i].is_connected && connected_clients[i].xHealthTimer == xTimer) {
+            motion_msg_send(connected_clients[i].conn_handle,connected_clients[i].attribute_handle, HEALTH_DATA_REQUEST,1);
+            break; 
+        }
+    }
+    ESP_LOGI(TAG," Health_send 종료");
+}
 static void Tracker_Motion_send(TimerHandle_t xTimer) {
     for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
         // 타이머 핸들이 일치하고, 현재 해당 기기가 실제로 연결되어 있는지 확인
@@ -291,15 +345,6 @@ static void Tracker_Motion_send(TimerHandle_t xTimer) {
             connected_clients[i].timer_count++;
             uint16_t conn_handle = connected_clients[i].conn_handle;
             app_config_t* app_config = get_app_config();
-       
-            if(connected_clients[i].timer_count == connected_clients[i].first_delay_ms)
-            {
-                motion_msg_send(conn_handle,connected_clients[i].attribute_handle, HEALTH_DATA_REQUEST,1);
-            }
-            else if(connected_clients[i].timer_count == (connected_clients[i].first_delay_ms * 2))
-            {
-                motion_msg_send(conn_handle,connected_clients[i].attribute_handle, MOTION_START_REQUEST,1);
-            }
             if(connected_clients[i].timer_count % app_config->motion_data_time == 0)
             {
                 if(connected_clients[i].data == NULL)
@@ -310,16 +355,66 @@ static void Tracker_Motion_send(TimerHandle_t xTimer) {
         }
     }
 }
+
+#define BLACK_LIST_COUNT 2
+typedef struct {
+    /* [Group 1] 4바이트 정렬 멤버 (총 28 바이트) */
+    TimerHandle_t xMotionTimer;     // 4B (Offset 0)
+    uint8_t mac[6];
+} black_info_t;
+black_info_t black_info[BLACK_LIST_COUNT];
+bool Black_check(uint8_t* mac)
+{
+    for (int i = 0; i < BLACK_LIST_COUNT; i++) {
+        if (black_info[i].xMotionTimer != NULL) {
+            if(memcmp(black_info[i].mac,mac,6) == 0)
+                return false;
+        }
+    }
+    return true;
+}
+static void Black_Timeout(TimerHandle_t xTimer) {
+    for (int i = 0; i < BLACK_LIST_COUNT; i++) {
+        if (black_info[i].xMotionTimer == xTimer) {
+            black_info[i].xMotionTimer = NULL; // = 로 수정 및 Delete 전 초기화
+            xTimerDelete(xTimer, 0);
+            return;
+        }
+    }
+}
+void black_list_init(uint8_t* mac, uint32_t sec)
+{
+    if (mac == NULL || sec == 0) return; // 0초 들어올 때 FreeRTOS Assert 리셋 방지
+    
+    for (int i = 0; i < BLACK_LIST_COUNT; i++) {
+        if (black_info[i].xMotionTimer == NULL) {
+            memcpy(black_info[i].mac, mac, 6);
+            black_info[i].xMotionTimer = xTimerCreate("health", pdMS_TO_TICKS(sec * 1000), pdFALSE, NULL, Black_Timeout);
+            if (black_info[i].xMotionTimer != NULL) {
+                client_terminate(mac);
+                xTimerStart(black_info[i].xMotionTimer, 0);
+            }
+            break; // 1개 슬롯만 등록 후 루프 종료
+        }
+    }
+}
+
 // 1. CONNECT 이벤트 발생 시 저장
 client_info_t* add_client(uint16_t conn_handle, const uint8_t *mac) {
     for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
         if (!connected_clients[i].is_connected) {
             connected_clients[i].conn_handle = conn_handle;
-            memcpy(connected_clients[i].mac_addr, mac, 6);
+            for (int j = 0; j < 6; j++)
+            {
+                connected_clients[i].mac_addr[j] = mac[5 - j];
+            }
             ESP_LOGI(TAG," add_client = %02x%02x%02x%02x%02x%02x",connected_clients[i].mac_addr[0],connected_clients[i].mac_addr[1],connected_clients[i].mac_addr[2],connected_clients[i].mac_addr[3],connected_clients[i].mac_addr[4],connected_clients[i].mac_addr[5]);
             connected_clients[i].is_connected = true;
             connected_clients[i].xtimer = xTimerCreate("adv_delay", pdMS_TO_TICKS(1000), pdTRUE, NULL, Tracker_Motion_send);
             connected_clients[i].xMotionTimer = xTimerCreate("motion", pdMS_TO_TICKS(1000), pdTRUE, NULL, Tracker_Motion_retry);
+            connected_clients[i].xHealthTimer = xTimerCreate("health", pdMS_TO_TICKS(3000), pdFALSE, NULL, Health_send);
+
+            
             connected_clients[i].first_delay_ms = (esp_random() % 20) + 1;     
             xTimerStart(connected_clients[i].xtimer, 0);            
             return &connected_clients[i];
@@ -345,24 +440,7 @@ client_info_t* get_conn_client_by_mac(const uint8_t *mac)
     // 일치하는 클라이언트를 찾지 못한 경우
     return NULL; 
 }
-uint16_t get_conn_handle_by_mac(const uint8_t *mac)
-{
-    if (mac == NULL) {
-        return BLE_HS_CONN_HANDLE_NONE;
-    }
 
-    for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
-        // 연결된 상태이고 MAC 주소가 6바이트 일치하는지 확인
-        if (connected_clients[i].is_connected && 
-            memcmp(connected_clients[i].mac_addr, mac, 6) == 0) {
-            
-            return connected_clients[i].conn_handle;
-        }
-    }
-
-    // 일치하는 클라이언트를 찾지 못한 경우
-    return BLE_HS_CONN_HANDLE_NONE; // 0xFFFF (NimBLE 유효하지 않은 핸들 정의)
-}
 uint8_t count_client(void)
 {
     uint8_t active_conn_cnt = 0;
@@ -374,10 +452,18 @@ uint8_t count_client(void)
 
     return active_conn_cnt;
 }
-void client_terminate(void)
+void client_terminate_all(void)
 {
     for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
         if (connected_clients[i].is_connected) {
+            client_terminate(connected_clients[i].mac_addr);
+        }
+    }
+}
+void client_terminate(uint8_t* mac)
+{
+    for (int i = 0; i < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
+        if (connected_clients[i].is_connected && memcmp(mac,connected_clients[i].mac_addr,6) == 0) {
             ble_gap_terminate(connected_clients[i].conn_handle,BLE_ERR_REM_USER_CONN_TERM);
             connected_clients[i].is_connected = false;
             connected_clients[i].conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -385,6 +471,8 @@ void client_terminate(void)
             xTimerDelete(connected_clients[i].xtimer, 0);
             xTimerStop(connected_clients[i].xMotionTimer, 0);
             xTimerDelete(connected_clients[i].xMotionTimer, 0);
+            xTimerStop(connected_clients[i].xHealthTimer, 0);
+            xTimerDelete(connected_clients[i].xHealthTimer, 0);
             memset(&connected_clients[i],0,sizeof(connected_clients[i]));
         }
     }
@@ -399,6 +487,8 @@ void remove_client(uint16_t conn_handle) {
             xTimerDelete(connected_clients[i].xtimer, 0);
             xTimerStop(connected_clients[i].xMotionTimer, 0);
             xTimerDelete(connected_clients[i].xMotionTimer, 0);
+            xTimerStop(connected_clients[i].xHealthTimer, 0);
+            xTimerDelete(connected_clients[i].xHealthTimer, 0);
             memset(&connected_clients[i],0,sizeof(connected_clients[i]));
             break;
         }
@@ -622,7 +712,10 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
                 // 2. 실제 복사할 데이터 길이 계산 및 구조체 입력
                 msg.conn_handle = event->notify_rx.conn_handle;
                 msg.len = data_len; 
-                memcpy(msg.mac,mac,sizeof(msg.mac));
+                for (int j = 0; j < 6; j++)
+                {
+                    msg.mac[j] = mac[5 - j];
+                }
                 // 3. ★ 매우 중요: 힙(Heap) 영역에 실제 데이터를 담을 공간 할당!
                 msg.data = (uint8_t *)malloc(msg.len);
                 if (msg.data == NULL) {
@@ -779,7 +872,13 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
         } else {
             return 0;
         }
-        if(is_connectable 
+        dev_info_t dev_list;
+        memset(&dev_list, 0,sizeof(dev_info_t));
+        for (int i = 0; i < 6; i++)
+        {
+            dev_list.addr[i] = event->disc.addr.val[5-i];
+        }
+        if(is_connectable && Black_check(dev_list.addr)
             &&  aws_connected_state() && strcmp(env_data, app_config->env_mode) == 0
         )
         {
@@ -812,7 +911,7 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
         }
         else if (svc_uuid == 0x4321)
         {
-            if (event->disc.rssi < -55)
+            if (event->disc.rssi < -50)
             {
                 return 0; // RSSI 기준 미달 차단
             }
@@ -821,12 +920,7 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
         {
             return 0; // 다른 서비스 UUID는 차단
         }
-        dev_info_t dev_list;
-        memset(&dev_list, 0,sizeof(dev_info_t));
-        for (int i = 0; i < 6; i++)
-        {
-            dev_list.addr[i] = event->disc.addr.val[5-i];
-        }
+
         // 최신 이름과 RSSI 데이터 업데이트 저장
         strcpy(dev_list.name, current_packet_name);
         dev_list.rssi = event->disc.rssi;

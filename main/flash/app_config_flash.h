@@ -3,8 +3,23 @@
 
 #include "app_nvs.h"
 
+#define MAX_SLEEP_SCHEDULES 10
+
+typedef struct {
+    uint8_t slot_id;
+    bool    enabled;
+    uint8_t start_hour;
+    uint8_t start_minute;
+    uint8_t end_hour;
+    uint8_t end_minute;
+    uint8_t days_of_week;
+    uint8_t reserved;    
+} sleep_schedule_slot_t;
+
 #define BLE_DEVICENAME_LEN 32
 #define WIFI_PASSWORD_LEN 64
+
+
 typedef struct{
     uint32_t op_mode;
     uint32_t pump_clean_duration;
@@ -21,7 +36,9 @@ typedef struct{
     uint32_t motion_data_time;
     uint32_t EFFECTIVE_DWELL_TIME;
     char env_mode[16];               // "dev" 또는 "prod" 저장용
-    char mqtt_url[128];              // (선택) 서버 주소 저장용
+    sleep_schedule_slot_t sleep_schedule[MAX_SLEEP_SCHEDULES];
+    int sleep_mode;
+    char mqtt_url[44];              // (선택) 서버 주소 저장용
 }app_config_t;
 
 
@@ -37,7 +54,6 @@ typedef struct{
 
 typedef struct{
     float hx1_scale;
-    int32_t case_raw_data;
     uint32_t tof_sense_cal_l;
     uint32_t tof_sense_cal_r;
     uint8_t Device_Serial[64];

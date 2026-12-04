@@ -50,9 +50,12 @@ static int animal_detect = 0;
 adc_oneshot_unit_handle_t adc_handle;
 int ir_cal = 0;
 uint8_t cal_index = 0;
-uint32_t cal_left = 0;
-uint32_t cal_right = 0;
+uint32_t threshold_l = 0;
+uint32_t threshold_r = 0;
 // ================= 함수 구현 =================
+uint32_t cal_right = 0;
+uint32_t cal_left = 0;
+
 
 
 bool detect_object(void);
@@ -64,23 +67,27 @@ int left_value = 0;
 int right_value = 0;
 void currunt_ir_value(int* left, int* right)
 {
-    int left_delta = left_value - cal_left;
+    int left_delta = left_value - threshold_l;
     if(left_delta < 0)
         left_delta = 0;
-    int right_delta = right_value - cal_right;
+    int right_delta = right_value - threshold_r;
     if(right_delta < 0)
         right_delta = 0;
 
-    //left_value = left_delta;
-    //right_value = right_delta;
-
-    *left = left_value;
-    *right = right_value;
+    *left = left_delta;
+    *right = right_delta;
 }
 void detect_task(void)
 {
     app_config_t* app_config = get_app_config();
-    if (left_value > app_config->tof_sense_threshold_l || right_value > app_config->tof_sense_threshold_r) {
+    int left = 0,right = 0;
+    DBG_Resister_t *DBG_Resister = Debug_Get();
+    currunt_ir_value(&left,&right);
+    if (DBG_Resister && DBG_Resister->TOF) {
+        APP_String_printf( "current LEFT  - %d\r\n", left);
+        APP_String_printf( "current RIGHT - %d\r\n", right);
+    }  
+    if (left || right) {
         if(ir_count < 10)
             ir_count++;
         
@@ -137,8 +144,12 @@ bool TOF_VL53L0X_init(void) {
     };
     ledc_channel_config(&ledc_channel);
     app_facto_config_t* facto_config = get_facto_config();
-    cal_left = facto_config->tof_sense_cal_l;
-    cal_right = facto_config->tof_sense_cal_r;
+    if(facto_config->tof_sense_cal_l == 0xffffffff)
+        facto_config->tof_sense_cal_l = 0;
+    if(facto_config->tof_sense_cal_r == 0xffffffff)
+        facto_config->tof_sense_cal_r = 0;        
+    threshold_l = facto_config->tof_sense_cal_l;
+    threshold_r = facto_config->tof_sense_cal_r;
     return true;
 }
 
@@ -155,6 +166,15 @@ void ir_calibration_enable(int dest)
 {
     ir_cal = dest;
     cal_index = 0;
+
+    if(ir_cal & 0x01)
+    {
+        cal_right = 0;
+    }
+    if(ir_cal & 0x02)
+    {
+        cal_left = 0;
+    }    
 }
 
 // 4. 핵심 로직: 물체 감지 (배경광 빼기)
@@ -165,6 +185,7 @@ bool detect_object(void) {
     int val_right_on = 0;
  
     // 단계 1: TX OFF 상태에서 주변 태양광(노이즈) 측정
+    
     ir_tx_enable(false);
     IR_SenSing();
     
@@ -185,22 +206,23 @@ bool detect_object(void) {
     // 단계 4: 차이값 계산 (절댓값)
     left_value = (val_left_on - val_left_off -(val_left_off/50)*4);
     if(left_value < 0)
-    left_value = 0;
+        left_value = 0;
 
     right_value = (val_right_on - val_right_off - (val_right_off/50)*4);
     if(right_value < 0)
-    right_value = 0;
+        right_value = 0;
     DBG_Resister_t *DBG_Resister = Debug_Get();
     if (DBG_Resister && DBG_Resister->TOF) {
-        int left_delta = left_value - cal_left;
+        int left_delta = left_value - threshold_l;
         if(left_delta < 0)
             left_delta = 0;
-        int right_delta = right_value - cal_right;
+        int right_delta = right_value - threshold_r;
         if(right_delta < 0)
             right_delta = 0;
         APP_String_printf( "LEFT  - OFF: %d | ON: %d | Delta: %d\r\n", val_left_off, val_left_on, left_delta);
         APP_String_printf( "RIGHT - OFF: %d | ON: %d | Delta: %d\r\n", val_right_off, val_right_on, right_delta);
-    }  
+    } 
+
     if(ir_cal)
     {
         if(ir_cal & 0x01)
@@ -217,12 +239,29 @@ bool detect_object(void) {
         cal_index++;
         if(cal_index >= 10)
         {
-            ir_cal = 0;
+   
             app_facto_config_t* facto_config = get_facto_config();
-            facto_config->tof_sense_cal_l = cal_left;
-            facto_config->tof_sense_cal_r = cal_right;
+            if(ir_cal & 0x01)
+            {
+                if(cal_right >= 2)
+                    cal_right -= 2;   
+                facto_config->tof_sense_cal_r = cal_right;
+                APP_String_printf( "IR RIGHT = %d\r\n", cal_right);
+                threshold_r = facto_config->tof_sense_cal_r;
+            }
+            if(ir_cal & 0x02)
+            {
+                if(cal_left >= 2)
+                    cal_left -= 2;
+                facto_config->tof_sense_cal_l = cal_left;
+                APP_String_printf( "IR LEFT = %d\r\n", cal_left);
+                threshold_l = facto_config->tof_sense_cal_l;
+            }
+                        
             facto_nvs_save_set();
-            APP_String_printf( "IR LEFT = %d IR RIGHT: %d\r\n", cal_left, cal_right);
+            APP_String_printf( "ir_cal = %d\r\n", ir_cal);
+            
+            ir_cal = 0;
         }
 
     }

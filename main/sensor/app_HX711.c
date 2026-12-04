@@ -32,13 +32,14 @@ static uint16_t hx711_cal_enable = 0;
 // 파일 상단 static 변수에 추가
 static int32_t min_raw_after_case = 0;   // 케이스 일부 제거 후 최저 안정화 Raw 값(80,000) 자동 저장용
 static bool track_min_raw = false;       // 케이스 캘리브레이션 직후부터 추적 활성화 플래그
-
+static bool qc_mode = false;
 static void HX711_scale_process(float weight)
 {
     app_config_t* app_config = get_app_config();
     app_facto_config_t* facto_config = get_facto_config();
 
-
+    if(qc_mode == false)
+        return;
     hx711_calibrate_scale(&dev,100,weight,&app_config->hx1_scale,(int32_t)app_config->case_raw_data);
     facto_config->hx1_scale = app_config->hx1_scale;
     app_nvs_save_set();
@@ -50,16 +51,13 @@ static void HX711_scale_process(float weight)
 static void HX711_case_raw_process(void)
 {
     app_config_t* app_config = get_app_config();
-    app_facto_config_t* facto_config = get_facto_config();
     int32_t cal_data = 0;
 
     while(hx711_read_average(&dev, 100, &cal_data) != ESP_OK){}
     app_config->case_raw_data = (cal_data);
-    facto_config->case_raw_data = app_config->case_raw_data;    
     min_raw_after_case = cal_data;
     track_min_raw = true;
     app_nvs_save_set();
-    facto_nvs_save_set();
     APP_String_printf("Tare case set to %d\r\n", app_config->case_raw_data);
 
     Setting_Enable(HX711_Case_cal);
@@ -72,13 +70,18 @@ float loadcell_data_get(void)
 {
     return hx711_data_buf;
 }
+static uint32_t water_low_count = 0;
+void water_low_count_clear(void)
+{
+    water_low_count = 0;
+}
 
 void HX711_Sensing(void)
 {
     static bool first_init  = false;
     static float before_weight = 0;
     static uint32_t bowl_count = 0;
-    static uint32_t water_low_count = 0;
+   
     static float water_increase_data = 0;
     static uint32_t water_increase_count = 0;
     esp_err_t r;
@@ -123,9 +126,6 @@ void HX711_Sensing(void)
     }
     water_increase_data = hx711_data_buf;
 
-
-
-
     float safe_min_threshold = (float)app_config->min_weight_threshold; 
 
     //if(before_weight == 0.0f)
@@ -137,7 +137,7 @@ void HX711_Sensing(void)
         first_init = true;
         before_weight = currunt_weight;
     }
-    float safe_release_threshold = safe_min_threshold + 10.0f; 
+
     // 3. 이전 무게보다 50 이상 갑자기 줄었는지 검사
     if (currunt_weight < 0 && currunt_weight < (before_weight - 50.0f))
     {
@@ -193,17 +193,13 @@ void HX711_Sensing(void)
         {
             if(led_bit_status(WATER_LOW_BIT))
             {
+                void water_empty_count_clear(void);
+                water_empty_count_clear();
                 led_bit_disable(WATER_LOW_BIT);
                 water_fault_disable(WATER_LOW_FAULT);
             }
         }
     }
-
-    // 💡 3. 에러 해제 조건식도 안전한 로컬 변수로 교체합니다.
-    // 흔들림 방지(히스테리시스)를 위해 임계값(200)보다 1g 큰 safe_min_threshold + 1.0f(즉, 201.0f)로 대칭을 맞춥니다.
-
-
- 
 }
 
 #define HX711_TASK_STACK_SIZE (configMINIMAL_STACK_SIZE * 1)
@@ -229,7 +225,7 @@ static void HX711_task(void *pvParameter)
             // ... (기존 hx711_read_average(&dev, 10, &hx711_data) 및 에러 체크 코드) ...
 
             // [추가] 케이스 일부를 빼서 무게가 줄어들었을 때의 안정화 값(80,000)을 자동으로 잡는 로직
-            if (track_min_raw) {
+            if (track_min_raw && qc_mode == true) {
                 if (abs(hx711_data - prev_raw) < 300) { // 흔들림 없이 안정된 상태일 때만 체크
                     if (stable_cnt < 10) {
                         stable_cnt++;
@@ -252,8 +248,9 @@ static void HX711_task(void *pvParameter)
 }
 
 
-bool HX711_task_init(void)
+bool HX711_task_init(bool qc)
 {
+    qc_mode = qc;
 #if 1
 
     if(hx711_init(&dev) != ESP_OK)

@@ -1187,7 +1187,6 @@ int aws_iot_provisioning_main(int argc, char **argv)
             else
             {
                 mqtt_queue_send(MESSEGE_BOOT, NULL, 0);
-                mqtt_queue_send(AWS_MESSEGE_SHADOW_GET, NULL, 0);
             }
 
             mqtt_subscribe_init();

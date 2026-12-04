@@ -34,9 +34,6 @@ extern int aws_iot_provisioning_main( int argc, char ** argv );
 #define TIMER_15_MIN_IN_US   (15ULL * TIMER_1_MIN_IN_US)
 
 
-
-
-
 static void Get_Jobs_timer_callback(void* arg)
 {
     #define TIMER_1_DAY_IN_US    (24ULL * 60ULL * 60ULL * 1000000ULL) // 86,400,000,000 µs    
@@ -47,8 +44,8 @@ static void Get_Jobs_timer_callback(void* arg)
     } 
 
     esp_timer_start_once(Get_Jobs_timer, TIMER_1_DAY_IN_US);
-
 }
+
 static void Health_timer_callback(void* arg)
 {
     mqtt_queue_send(MESSEGE_HEALTH,NULL,0);
@@ -58,9 +55,27 @@ static void Health_timer_callback(void* arg)
     } 
 
     esp_timer_start_once(Health_timer, TIMER_15_MIN_IN_US);
-
 }
 
+/* [수정] 재연결 시 큐에 남아있는 미전송 패킷의 동적 메모리를 해제하면서 비우는 함수 */
+static void flush_mqtt_queues(void)
+{
+    mqtt_packet_t pkt;
+    while (xQueueReceive(mqtt_tx_queue, &pkt, 0) == pdTRUE) {
+        if (pkt.data != NULL) {
+            free(pkt.data);
+            pkt.data = NULL;
+        }
+    }
+
+    tracker_mqtt_packet_t trk_pkt;
+    while (xQueueReceive(tracker_mqtt_queue, &trk_pkt, 0) == pdTRUE) {
+        if (trk_pkt.data != NULL) {
+            free(trk_pkt.data);
+            trk_pkt.data = NULL;
+        }
+    }
+}
 
 bool mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, void* data, uint32_t data_len)
 {
@@ -71,15 +86,7 @@ bool mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, void* data, uint32_t data_len)
         return false;        
     }
 
-    if(data != NULL)
-    {
-        mqtt_packet.data = calloc(1,data_len);
-        if(mqtt_packet.data != NULL)
-        {   
-            memcpy(mqtt_packet.data,data,data_len);
-        }   
-    }
-
+    /* [수정 1] calloc 전에 먼저 허용 여부를 체크하여 차단 시 메모리 누수 원천 방지 */
     if(Get_Accepted_Init_state() == false)
     {
         switch (cmd) {
@@ -89,22 +96,37 @@ bool mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, void* data, uint32_t data_len)
                 break; // 허용된 커맨드이므로 통과
 
             default:
-                return false; // 그 외의 모든 커맨드는 차단/리턴
+                return false; // 그 외의 모든 커맨드는 메모리 할당 없이 즉시 차단/리턴
         }
-
     }
 
+    if(data != NULL && data_len > 0)
+    {
+        mqtt_packet.data = calloc(1, data_len);
+        if(mqtt_packet.data == NULL)
+        {
+            ESP_LOGE("mqtt_tx", "calloc failed (%lu bytes)", (unsigned long)data_len);
+            return false;
+        }
+        memcpy(mqtt_packet.data, data, data_len);
+    }
 
     mqtt_packet.cmd = cmd;
-
     mqtt_packet.data_len = data_len;
     ESP_LOGW("mqtt_tx", "mqtt_tx_queue send.");
+
+    /* [수정 3] 큐 전송 실패 시 할당했던 동적 메모리 즉시 해제 */
     if (xQueueSend(mqtt_tx_queue, &mqtt_packet, 0) != pdPASS) {
         ESP_LOGW("mqtt_tx", "Queue full! Dropping packet and freeing memory.");
+        if (mqtt_packet.data != NULL) {
+            free(mqtt_packet.data);
+            mqtt_packet.data = NULL;
+        }
         return false;
     }
     return true;
 }
+
 uint8_t* tracker_mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, uint8_t* mac, Motion_Packet_t* packet,uint32_t data_len,  uint8_t* data,
     uint32_t total_points,
     uint32_t send_points,
@@ -119,12 +141,13 @@ uint8_t* tracker_mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, uint8_t* mac, Motion
         return NULL;        
     }
 
-
     memset(&tracker_mqtt_packet,0,sizeof(tracker_mqtt_packet_t));
 
     memcpy(tracker_mqtt_packet.mac,mac,sizeof(tracker_mqtt_packet.mac));
     memcpy(&tracker_mqtt_packet.packet,packet,sizeof(Motion_Packet_t));
-    if(data != NULL)
+
+    /* [수정] data_len > 0 조건 추가로 불필요한 0바이트 할당 방지 */
+    if(data != NULL && data_len > 0)
     {
         tracker_mqtt_packet.data = calloc(1,data_len);
         if(tracker_mqtt_packet.data != NULL)
@@ -145,12 +168,12 @@ uint8_t* tracker_mqtt_queue_send(messege_tx_mqtt_cmd_e cmd, uint8_t* mac, Motion
     ESP_LOGW("mqtt_tx", "tracker_mqtt_queue send.");
     
     if (xQueueSend(tracker_mqtt_queue, &tracker_mqtt_packet, 0) != pdPASS) {
-
-        free(tracker_mqtt_packet.data);
-        return NULL;   
-
+        if (tracker_mqtt_packet.data != NULL) {
+            free(tracker_mqtt_packet.data);
+            tracker_mqtt_packet.data = NULL;
+        }
     }
-    return data;       
+    return NULL;       
 }
 
 static esp_timer_handle_t aws_success_timer = NULL;
@@ -161,11 +184,14 @@ bool aws_connect_flag = false;
 #define SEC_TO_US(sec) ((uint64_t)(sec) * 1000000ULL)
 #include "ble_task.h"
 #include "app_led.h"
+
 bool aws_connected_state(void)
 {
     return aws_connect_flag;
 }
+
 static uint16_t retry_count = 0;
+
 static void aws_success_callback(void* arg)
 {
     if (esp_timer_is_active(aws_disconnect_timer)) {
@@ -176,17 +202,15 @@ static void aws_success_callback(void* arg)
     ESP_LOGI(TAG, "aws_flag"); 
     retry_count = 0;
 }
+
 static void aws_discon_callback(void* arg)
 {
-    client_terminate();
+    client_terminate_all();
     ESP_LOGI(TAG, "aws_discon"); 
 }
 
-
-
 static void flag_success_set(bool state)
 {
-
     if (esp_timer_is_active(aws_success_timer)) {
         esp_timer_stop(aws_success_timer);
     } 
@@ -199,11 +223,8 @@ static void flag_success_set(bool state)
         ESP_LOGI(TAG, "aws_timer reset"); 
 }
 
-
-
 static void ble_discon_timer_set(bool state, uint64_t discon_timeout)
 {
-
     if (esp_timer_is_active(aws_disconnect_timer)) {
         esp_timer_stop(aws_disconnect_timer);
     } 
@@ -219,6 +240,7 @@ static void ble_discon_timer_set(bool state, uint64_t discon_timeout)
 #include "esp_heap_caps.h"
 #include "rom/ets_sys.h" // ets_printf 사용을 위해 필요
 #include "esp_heap_caps_init.h" // 일부 버전에서는 이 헤더에 훅 관련 기능이 포함됨
+
 void esp_heap_trace_alloc_hook(void *ptr,
                                size_t size,
                                uint32_t caps)
@@ -232,11 +254,11 @@ void esp_heap_trace_free_hook(void *ptr)
 {
     //ets_printf("[FREE] ptr=%p\n", ptr);
 }
+
 bool time_sync_get(void);
 
 static void aws_iot_main_entry(void *pvParameters)
 {
-
     ESP_LOGI(TAG, "AWS IoT 전담 태스크 시작");
     // Wi-Fi 연결 대기 (IP 할당 확인)
     xEventGroupWaitBits(
@@ -248,7 +270,7 @@ static void aws_iot_main_entry(void *pvParameters)
     );
     while(time_sync_get() == false)
     {
-        vTaskDelay(1000);
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
     static uint32_t discon_timeout = 0;
     // -------------------------------------------------------------
@@ -257,21 +279,16 @@ static void aws_iot_main_entry(void *pvParameters)
     mqtt_tx_queue = xQueueCreate(10, sizeof(mqtt_packet_t));
     tracker_mqtt_queue = xQueueCreate(10, sizeof(tracker_mqtt_packet_t));
 
-
-
     const esp_timer_create_args_t aws_success_args = {
         .callback = &aws_success_callback,
         .name = "aws_flag_timer"
     };
-
     ESP_ERROR_CHECK(esp_timer_create(&aws_success_args, &aws_success_timer));
-
 
     const esp_timer_create_args_t aws_discon_args = {
         .callback = &aws_discon_callback,
         .name = "aws_discon_timer"
     };
-
     ESP_ERROR_CHECK(esp_timer_create(&aws_discon_args, &aws_disconnect_timer));
 
     const esp_timer_create_args_t Health_timer_args = {
@@ -304,22 +321,11 @@ static void aws_iot_main_entry(void *pvParameters)
             portMAX_DELAY
         );
 
+        /* [수정] xQueueReset 대신 큐에 담긴 동적 데이터(data)를 모두 free하며 비움 */
+        flush_mqtt_queues();
 
-        xQueueReset(mqtt_tx_queue);
-        xQueueReset(tracker_mqtt_queue);
+        ESP_LOGE("HEAP_CHECK", " 끝: %d", esp_get_free_heap_size());
 
-      
-	// ... 문제가 되는 코드 (프로비저닝 로직) 실행 ...
-                	//#include "esp_heap_trace.h"
-    	//#define NUM_RECORDS 100
-	//static heap_trace_record_t trace_record[NUM_RECORDS];
-
-	// 루프 시작 전 (초기화 및 추적 시작)
-	//heap_trace_init_standalone(trace_record, NUM_RECORDS);
-	//heap_trace_start(HEAP_TRACE_LEAKS);
-
-            ESP_LOGE("HEAP_CHECK", " 끝: %d", esp_get_free_heap_size());
-        //aws_iot_provisioning_main(0, NULL);
         // AWS IoT 프로비저닝 및 MQTT 연결
         while(aws_iot_provisioning_main(0, NULL) != EXIT_SUCCESS)
         {
@@ -329,16 +335,8 @@ static void aws_iot_main_entry(void *pvParameters)
             vTaskDelay(pdMS_TO_TICKS(3000)); 
             ESP_LOGE("HEAP_CHECK", " 실패 후 (정리 전) 힙: %d", esp_get_free_heap_size());
                 
-            // 🛑 2. 충분히 기다린 후 추적 정지 및 덤프 출력
-            //heap_trace_stop();
-            //heap_trace_dump();
             provisioning_count++;
             ESP_LOGI(TAG, "provisioning retry count = %d", provisioning_count);
-            //if(provisioning_count > 10)
-                //esp_restart();
-            // 루프 시작 전 (초기화 및 추적 시작)
-           // heap_trace_init_standalone(trace_record, NUM_RECORDS);
-           // heap_trace_start(HEAP_TRACE_LEAKS);                
         }
         retry_count++;
         if(retry_count >= 20)
@@ -361,7 +359,7 @@ static void aws_iot_main_entry(void *pvParameters)
             }
             if (xQueueReceive(tracker_mqtt_queue, &tracker_mqtt_packet, pdMS_TO_TICKS(10)) == pdTRUE) {
                 Send_cJSON_Messege_for_tracker(&tracker_mqtt_packet);
-            // ⭕ 훌륭함: 메시지 전송 처리 완료 후 동적 메모리 안전하게 해제
+                // ⭕ 훌륭함: 메시지 전송 처리 완료 후 동적 메모리 안전하게 해제
                 if (tracker_mqtt_packet.data != NULL) {
                     free(tracker_mqtt_packet.data);
                     tracker_mqtt_packet.data = NULL; // Dangling Pointer 방지를 위해 NULL 처리 권장
@@ -382,11 +380,15 @@ static void aws_iot_main_entry(void *pvParameters)
         // 🔴 [연결 끊김 시점]
         // =========================================================
         // 1) 네트워크가 끊겼으므로 헬스 타이머 즉시 정지!
-        esp_timer_stop(Health_timer);
-        esp_timer_stop(Get_Jobs_timer);
+        if (esp_timer_is_active(Health_timer)) {
+            esp_timer_stop(Health_timer);
+        }
+        if (esp_timer_is_active(Get_Jobs_timer)) {
+            esp_timer_stop(Get_Jobs_timer);
+        }
         // 2) 죽은 TLS/소켓 세션 정리
         DisconnectMqttSession();
-        vTaskDelay(10000);
+        vTaskDelay(pdMS_TO_TICKS(10000));
     }
 
     vTaskDelete(NULL);
@@ -394,9 +396,7 @@ static void aws_iot_main_entry(void *pvParameters)
 
 void aws_iot_task_init(void)
 {
-
     if (is_aws_started == false) {
-
         if (xTaskCreate(
             aws_iot_main_entry,                  // 태스크 함수
             "aws_iot_task",                // 태스크 이름
@@ -408,8 +408,6 @@ void aws_iot_task_init(void)
             ESP_LOGE(TAG, "Error creating aws_iot_task on Core 1");
         }
 
-
-        //xTaskCreate(aws_iot_main_entry, "aws_iot_task", 24576, NULL, 5, NULL);
         is_aws_started = true;
     }
 }

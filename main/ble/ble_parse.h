@@ -13,8 +13,9 @@
 #define OTA_MODE_RESPONSE     0x15
 #define TIME_REQUEST          0x16
 #define TIME_RESPONSE         0x17
-#define FLASH_REQUEST         0x18
-#define FLASH_RESPONSE        0x19
+#define LED_COLOR_REQUEST     0x18
+#define LED_COLOR_RESPONSE    0x19
+#define BUTTON_EVENT          0x1A
 
 #define MOTION_START_REQUEST  0x20
 #define MOTION_DATA_ACK       0x21
@@ -28,6 +29,8 @@
 #define MANUFACT2_REQUEST       0xF4
 #define MANUFACT2_RESPONSE      0xF5
 
+#define FLASH_REQUEST         0xF8
+#define FLASH_RESPONSE        0xF9
 #define PING_REQUEST          0xFA
 #define PING_RESPONSE         0xFB
 #define SETTING_REQUEST       0xFC
@@ -81,7 +84,8 @@ typedef struct {
         uint8_t patch;
         int8_t target_rssi;
         fault_code fault_flag; // sizeof(fault_code)가 1byte라고 가정
-        uint16_t padding[4];
+        uint8_t color;
+        uint8_t padding[7];
       } health_data_res;
 
       struct
@@ -163,6 +167,27 @@ typedef struct {
         uint32_t epoch_sec;
         uint8_t padding[14];
       } time_res;
+
+      struct
+      {
+        uint8_t cmd_type;
+        uint8_t color;
+        uint8_t padding[17];
+      } led_color_req;
+      struct
+      {
+        uint8_t cmd_type;
+        uint8_t status;
+        uint8_t color;
+        uint8_t padding[16];
+      } led_color_res;
+      struct
+      {
+        uint8_t press_type;
+        uint8_t color;
+        uint8_t padding[17];
+      } button_event_t;
+
       struct
       {
         uint8_t seq;

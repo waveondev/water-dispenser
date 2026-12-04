@@ -15,6 +15,7 @@ typedef struct{
     uint32_t diff_Time;           
     uint32_t Enable;
     uint32_t Water_intake;
+    uint32_t detect_time;
     dev_info_t dev_info;
 }Tracker_Device_t;
 #define TRACKER_DEVICE_MAX 20

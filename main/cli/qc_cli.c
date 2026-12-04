@@ -74,13 +74,13 @@ void QC_mode(char cRxedChar)
             set_rgb_len_no_Breathing(0,0,0,0);
             currunt_ir_value(&left,&right);
 
-            if (left > app_config->tof_sense_threshold_l && right > app_config->tof_sense_threshold_r) {
+            if (left && right) {
                 set_rgb_len_no_Breathing(0,0,0,255);
             }
-            else if (left > app_config->tof_sense_threshold_l) {
+            else if (left) {
                 set_rgb_len_no_Breathing(0,255,0,0);
             }
-            else if( right > app_config->tof_sense_threshold_r)
+            else if( right)
             {
                 set_rgb_len_no_Breathing(0,0,255,0);
             }
@@ -92,6 +92,14 @@ void QC_mode(char cRxedChar)
             APP_String_printf("LEFT = %d RIGHT = %d \r\n",left, right);
             break;
         }
+        case 'c':
+        {
+            ir_calibration_enable(0x03);
+            APP_String_printf("IR CAL ALL setting start\r\n");
+        }
+        break;
+
+
         case '6':
         {
 
@@ -113,27 +121,9 @@ void QC_mode(char cRxedChar)
         case 'x':
         {
             HX711_cal_init(2480);
-            APP_String_printf("IR CAL LEFT start 2480g\r\n");
+            APP_String_printf("load scale start 2480g\r\n");
             break;
-        }  
-        case 'a':
-        {
-            ir_calibration_enable(0x03);
-            APP_String_printf("IR CAL ALL setting start\r\n");
-            break;
-        }            
-        case 's':
-        {
-            ir_calibration_enable(0x02);
-            APP_String_printf("IR CAL LEFT setting start\r\n");
-            break;
-        }      
-        case 'd':
-        {
-            ir_calibration_enable(0x01);
-            APP_String_printf("IR CAL RIGHT setting start\r\n");
-            break;
-        }                                                    
+        }                                                  
     }
 }
 

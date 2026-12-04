@@ -45,7 +45,10 @@ static int factory_flag = 0;
 // 함수 선언
 static void Button_task(void* arg);
 static void double_click_timer_callback(TimerHandle_t xTimer);
+static esp_timer_handle_t five_seconds_timer;
+#define SEC_TO_US(sec) ((uint64_t)(sec) * 1000000ULL)
 
+void five_second_set(bool state);
 // [ISR] 인터럽트 서비스 루틴
 static void IRAM_ATTR gpio_isr_handler(void* arg)
 {
@@ -141,7 +144,8 @@ static void Button_task(void* arg)
 
     for(;;) {
         // 1. 인터럽트(눌림 또는 뗌) 발생 대기
-        if(xQueueReceive(gpio_evt_queue, &io_num, portMAX_DELAY)) {
+        button_press_state();
+        if(xQueueReceive(gpio_evt_queue, &io_num, pdMS_TO_TICKS(1000))) {
             
             // 2. 물리적 바운싱(지지직거림)이 진정될 때까지 딱 20ms만 멈춰서 기다림
             vTaskDelay(pdMS_TO_TICKS(20));
@@ -160,21 +164,18 @@ static void Button_task(void* arg)
             if (level == 0 && !is_pressed) {
                 is_pressed = true;
                 pressed_time = now;
+                five_second_set(true);
             }
             // 버튼 떨어짐 (HIGH) - 뗐을 때 시간 판정!
             else if (level == 1 && is_pressed) {
                 is_pressed = false;
-
+                five_second_set(false);
                 int64_t press_duration = now - pressed_time; // 누르고 있던 총 시간 계산
                 button_press();
                 // 가장 긴 시간부터 체크해서 걸러냅니다.
                 if (press_duration >= LONG_PRESS_10S_MS) {
                     ESP_LOGI(TAG, "👉 [EVENT] 10초 롱클릭 (뗌)!");
                     bf_LongPress10SecAction();
-                } 
-                else if (press_duration >= LONG_PRESS_5S_MS) {
-                    ESP_LOGI(TAG, "👉 [EVENT] 5초 롱클릭 (뗌)!");
-                    bf_LongPress5SecAction();
                 } 
                 else if (press_duration >= LONG_PRESS_3S_MS) {
                     ESP_LOGI(TAG, "👉 [EVENT] 3초 롱클릭 (뗌)!");
@@ -202,6 +203,20 @@ static void double_click_timer_callback(TimerHandle_t xTimer)
     }
     click_count = 0; // 카운트 초기화
 }
+static void five_sencond_callback(void* arg)
+{
+
+    bf_LongPress5SecAction();
+}
+
+void five_second_set(bool state)
+{
+    if (esp_timer_is_active(five_seconds_timer)) {
+        esp_timer_stop(five_seconds_timer);
+    } 
+    if(state == true)
+        esp_timer_start_once(five_seconds_timer,  SEC_TO_US(5));
+}
 
 bool button_task_init(void)
 {
@@ -228,6 +243,13 @@ bool button_task_init(void)
     double_click_timer = xTimerCreate("double_click_timer", pdMS_TO_TICKS(DOUBLE_CLICK_DELAY_MS), 
                                       pdFALSE, (void*)0, double_click_timer_callback);
                                       
+
+    const esp_timer_create_args_t five_seconed_args = {
+        .callback = &five_sencond_callback,
+        .name = "five_sencond_timer"
+    };
+
+    ESP_ERROR_CHECK(esp_timer_create(&five_seconed_args, &five_seconds_timer));
 
     if (xTaskCreate(
             Button_task,

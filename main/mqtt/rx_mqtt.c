@@ -199,6 +199,25 @@ bool mqtt_subscribe_init(void)
     }
 
 
+    snprintf(sub_topic,sizeof(sub_topic),AWS_RX_TOPIC_SHADOW_GET_REJECTED,dynamicMacStr);
+
+    subTopic = topic_copy(sub_topic);
+    if(subTopic != NULL)
+    {
+        ESP_LOGI(TAG, "=== %d. 구독 === %s" , topic_count, subTopic);
+        subStatus = SubscribeToTopic( subTopic, strlen( subTopic ) );
+
+        if( subStatus != true )
+        {
+            ESP_LOGI(TAG, "=== %d. 구독 실패 === %s", topic_count, sub_topic);
+        }
+    }
+    else
+    {
+        ESP_LOGI(TAG, "=== %d. 메모리 실패 === %s", topic_count, sub_topic);
+    }
+
+
     snprintf(sub_topic,sizeof(sub_topic),AWS_RX_TOPIC_SHADOW_DELTA,dynamicMacStr);
 
     subTopic = topic_copy(sub_topic);
@@ -288,6 +307,7 @@ static void boot_callback(cJSON* result)
     if(strcmp(result->valuestring, "ok") == 0) 
     {
         ESP_LOGI(TAG,"%s ok", result->valuestring);
+        mqtt_queue_send(AWS_MESSEGE_SHADOW_GET,NULL,0);
     }
     else
     {

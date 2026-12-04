@@ -9,7 +9,7 @@
 #include "app_config_flash.h"
 #include "opmode_task.h"
 #include "app_moter.h"
-
+#include "FreeRTOS_CLI.h"
 #include "app_button.h"
 static const char *TAG = __FILE__;
 
@@ -376,14 +376,14 @@ void delete_nvs_namespace(const char* name)
 
 void print_all_nvs_keys(void)
 {
-    ESP_LOGI("NVS_DUMP", "========== NVS Key Dump Start ==========");
+    APP_String_printf( "========== NVS Key Dump Start ==========\r\n");
     
     // NVS 파티션의 모든 에트리 검색 시작 ("nvs" 파티션의 모든 항목)
     nvs_iterator_t it = NULL;
     esp_err_t res = nvs_entry_find("nvs", NULL, NVS_TYPE_ANY, &it);
 
     if (res != ESP_OK) {
-        ESP_LOGW("NVS_DUMP", "NVS 항목이 없거나 읽기 실패: %s", esp_err_to_name(res));
+        APP_String_printf( "NVS 항목이 없거나 읽기 실패: %s\r\n", esp_err_to_name(res));
         return;
     }
 
@@ -392,7 +392,7 @@ void print_all_nvs_keys(void)
         nvs_entry_info(it, &info);
         
         // Namespace, Key 이름, 데이터 타입 출력
-        ESP_LOGI("NVS_DUMP", "Namespace: %-15s | Key: %-15s | Type: 0x%02x", 
+        APP_String_printf( "Namespace: %-15s | Key: %-15s | Type: 0x%02x\r\n", 
                  info.namespace_name, info.key, info.type);
 
         // 다음 엔트리로 이동
@@ -401,7 +401,7 @@ void print_all_nvs_keys(void)
     
     // 이터레이터 해제
     nvs_release_iterator(it);
-    ESP_LOGI("NVS_DUMP", "========== NVS Key Dump End ==========");
+    APP_String_printf( "========== NVS Key Dump End ==========\r\n");
 
 
     nvs_stats_t nvs_stats;
@@ -415,16 +415,16 @@ void print_all_nvs_keys(void)
         size_t used_bytes  = nvs_stats.used_entries * 32;
         size_t free_bytes  = nvs_stats.free_entries * 32;
 
-        ESP_LOGI("NVS_STATS", "================ NVS Memory Stats ================");
-        ESP_LOGI("NVS_STATS", "전체 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)", 
+       APP_String_printf( "================ NVS Memory Stats ================\r\n");
+       APP_String_printf( "전체 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)\r\n", 
                  nvs_stats.total_entries, total_bytes, (float)total_bytes / 1024.0f);
-        ESP_LOGI("NVS_STATS", "사용 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)", 
+       APP_String_printf( "사용 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)\r\n", 
                  nvs_stats.used_entries, used_bytes, (float)used_bytes / 1024.0f);
-        ESP_LOGI("NVS_STATS", "남은 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)", 
+       APP_String_printf( "남은 용량 : %d 엔트리 (%d Bytes / 약 %.1f KB)\r\n", 
                  nvs_stats.free_entries, free_bytes, (float)free_bytes / 1024.0f);
-        ESP_LOGI("NVS_STATS", "==================================================");
+       APP_String_printf( "==================================================\r\n");
     } else {
-        ESP_LOGE("NVS_STATS", "NVS 통계 정보를 가져오지 못했습니다. 에러: %s", esp_err_to_name(err));
+        APP_String_printf( "NVS 통계 정보를 가져오지 못했습니다. 에러: %s\r\n", esp_err_to_name(err));
     }
 
 }

@@ -108,7 +108,6 @@ BaseType_t prvConfigInformationCommand( char *pcWriteBuffer, size_t xWriteBuffer
 				if (!strncmp(ag[2], "fw", 2))
 				{
 					if(!strncmp(ag[3], "URL", 3)) {
-						APP_String_printf("URL = %s",ag[4]);
 						ota_main(ag[4]);
 					}
 				}

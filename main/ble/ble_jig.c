@@ -39,10 +39,10 @@ static bool is_connecting = false;
 
 // 핑 테스트용 전역 변수
 static SemaphoreHandle_t ping_start_sem = NULL;
-static int64_t ping_send_time[PING_MAX_SEQ];
-static bool    ping_received[PING_MAX_SEQ];
-static int8_t  ping_rssi[PING_MAX_SEQ]; // ⭐️ 추가: 각 Seq 별 RSSI 저장 배열
-static float   ping_rtt_ms[PING_MAX_SEQ]; // ⭐️ 추가: 각 Seq 별 RTT(ms) 저장 배열
+static int64_t ping_send_time[PING_MAX_SEQ+1];
+static bool    ping_received[PING_MAX_SEQ+1];
+static int8_t  ping_rssi[PING_MAX_SEQ+1]; // ⭐️ 추가: 각 Seq 별 RSSI 저장 배열
+static float   ping_rtt_ms[PING_MAX_SEQ+1]; // ⭐️ 추가: 각 Seq 별 RTT(ms) 저장 배열
 static int     ping_rx_count = 0;
 Motion_Packet_t health_Packet;
 Motion_Packet_t menufact1_Packet;
@@ -64,7 +64,7 @@ static void ble_spp_client_scan(void)
     struct ble_gap_disc_params disc_params;
     memset(&disc_params, 0, sizeof(disc_params));
     disc_params.filter_duplicates = 0;
-    disc_params.passive = 0; 
+    disc_params.passive = 1; 
     disc_params.itvl = 160;  
     disc_params.window = 160; 
 
@@ -268,7 +268,7 @@ static int ble_spp_client_gap_event(struct ble_gap_event *event, void *arg)
                         event->notify_rx.conn_handle, data_len);
                 ESP_LOGI(TAG,"[BLE_Receive_data] %d 바이트 데이터 처리 중: ", data_len);
                 ESP_LOG_BUFFER_HEXDUMP(TAG, &rx_buf, data_len, ESP_LOG_INFO);
-                ping_timer_Set(true,2);
+                
                     Motion_Packet_t payload = {0};                
                 switch(rx_buf.event_code)
                 {
@@ -298,23 +298,39 @@ static int ble_spp_client_gap_event(struct ble_gap_event *event, void *arg)
                     break;
 
                     case PING_RESPONSE:
-                        uint8_t rx_seq = rx_buf.ping_res.seq;
-
-                            if (rx_seq < PING_MAX_SEQ && !ping_received[rx_seq]) {
-                                ping_received[rx_seq] = true;
-                                ping_rx_count++;
-
+                            uint8_t rx_seq = rx_buf.ping_res.seq;
+                            if(rx_seq == PING_MAX_SEQ)
+                            {
                                 int8_t current_rssi = 0;
                                 ble_gap_conn_rssi(event->notify_rx.conn_handle, &current_rssi);
-                                ping_rssi[rx_seq] = current_rssi;
+                                APP_String_printf("MAC Address:%02X%02X%02X%02X%02X%02X\r\n",
+                                                menufact1_Packet.manufact_res.mac[0], menufact1_Packet.manufact_res.mac[1],
+                                                menufact1_Packet.manufact_res.mac[2], menufact1_Packet.manufact_res.mac[3],
+                                                menufact1_Packet.manufact_res.mac[4], menufact1_Packet.manufact_res.mac[5]);
+                                APP_String_printf("RSSI=%d\r\n",current_rssi);
+                                                
+                                APP_String_printf("END\r\n");
+                            }
+                            else
+                            {
+                                ping_timer_Set(true,2);
+                                if (rx_seq < PING_MAX_SEQ && !ping_received[rx_seq]) {
+                                    ping_received[rx_seq] = true;
+                                    ping_rx_count++;
 
-                                // RTT 계산 및 ms 단위 저장
-                                int64_t rtt_us = esp_timer_get_time() - ping_send_time[rx_seq];
-                                ping_rtt_ms[rx_seq] = (float)rtt_us / 1000.0f; // ⭐️ 배열에 저장
+                                    int8_t current_rssi = 0;
+                                    ble_gap_conn_rssi(event->notify_rx.conn_handle, &current_rssi);
+                                    ping_rssi[rx_seq] = current_rssi;
 
-                                ESP_LOGI(TAG, "[RX ECHO] Seq: %3d | RTT: %5lld us (%.2f ms) | RSSI: %4d dBm",
-                                        rx_seq, rtt_us, ping_rtt_ms[rx_seq], current_rssi);
-                            }  
+                                    // RTT 계산 및 ms 단위 저장
+                                    int64_t rtt_us = esp_timer_get_time() - ping_send_time[rx_seq];
+                                    ping_rtt_ms[rx_seq] = (float)rtt_us / 1000.0f; // ⭐️ 배열에 저장
+
+                                    ESP_LOGI(TAG, "[RX ECHO] Seq: %3d | RTT: %5lld us (%.2f ms) | RSSI: %4d dBm",
+                                            rx_seq, rtt_us, ping_rtt_ms[rx_seq], current_rssi);
+                                }  
+                            }
+
                     break;
                 }
             } else {
@@ -330,8 +346,10 @@ static int ble_spp_client_gap_event(struct ble_gap_event *event, void *arg)
         peer_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         is_connecting = false;
         target_ble = 0;
+
         peer_delete(event->disconnect.conn.conn_handle);
         ble_spp_client_scan();
+        APP_String_printf("Disconnected\r\n");        
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:
@@ -497,6 +515,61 @@ static void ping_timer_callback(void* arg)
     APP_String_printf("RSSI Max:%d\r\n", rssi_max);
     APP_String_printf("RSSI Avg:%.1f\r\n", rssi_avg);                        
 }
+
+
+char GetData(void);
+
+// 60Hz 핑 송신 태스크
+static void ble_console_task(void *pvParameters)
+{
+    ESP_LOGI(TAG, "Ping Task Created. Waiting for connection...");
+	uint8_t cRxedChar = 0;
+    int index = 0;
+    static char cInputString[ cmdMAX_INPUT_SIZE ];
+    while (1) {
+        while(1)
+        {
+                cRxedChar = GetData();
+                if(cRxedChar != 0) //ignores null input, 0xFF, CR in CRLF
+                {
+                    break;
+                }
+                vTaskDelay(1);			
+        }
+
+        cInputString[index] = cRxedChar;
+        index++;    
+        if( cRxedChar == '\n' )
+        {
+
+            if(strncmp(cInputString,"RETRY\n\n",index) == 0)
+            {
+                health_timer_Set(true, 1);
+                APP_String_printf("input = %s", cInputString);      
+            }
+            if(strncmp(cInputString,"PING\n\n",index) == 0)
+            {
+                
+                Motion_Packet_t payload = {0};
+                payload.event_code = PING_REQUEST;
+                payload.ping_res.seq = 100; // 시퀀스 번호 삽입
+
+                int rc = 0;
+                int retry_count = 0;
+                //do {
+                    rc = ble_gattc_write_no_rsp_flat(peer_conn_handle, peer_write_val_handle, &payload, sizeof(payload));
+                    if (rc == 6) { // BLE_HS_ENOMEM (큐 꽉 참)
+                        vTaskDelay(pdMS_TO_TICKS(2)); 
+                    }                
+                APP_String_printf("input = %s", cInputString);      
+            }
+
+            memset(cInputString,0,sizeof(cInputString));
+            index = 0;
+        }
+    }
+}
+
 void ble_jig_main(void)
 {
     nimble_port_init();
@@ -520,6 +593,8 @@ void ble_jig_main(void)
 
     // Ping 60Hz 송신 전용 태스크 (우선순위 5)
     xTaskCreate(ble_ping_60hz_task, "ping_tx_task", 4096, NULL, 5, NULL);
+    // Ping 60Hz 송신 전용 태스크 (우선순위 5)
+    xTaskCreate(ble_console_task, "ble_console_task", 4096, NULL, 5, NULL);    
 
     ble_hs_cfg.sync_cb = ble_spp_client_on_sync;
     peer_init(1, 64, 64, 64);

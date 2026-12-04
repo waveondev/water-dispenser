@@ -37,8 +37,7 @@ static void opmode_timer_callback(void* arg)
 }
 void Night_Mode(bool state)
 {
-    uint8_t LED_Value = 0;
-    if(state)
+    if(state == true)
     {
         LED_Bright_Set(true,0);  
     }
@@ -92,9 +91,14 @@ void Opmode_Set(uint32_t* mode)
         else
             current_opmode = OP_MODE_SLEEP;
     }
+    water_empty_count_clear();
+    water_low_count_clear();
+    led_bit_disable(WATER_EMPTY_BIT);
+    water_fault_disable(WATER_EMPTY_FAULT);
+    led_bit_disable(WATER_LOW_BIT);
+    water_fault_disable(WATER_LOW_FAULT);
 
     set_motor_speed(NULL);
-
 
     if(app_config->op_mode != current_opmode)
     {
@@ -134,7 +138,7 @@ static esp_timer_handle_t tracker_access_timer = NULL;
 static esp_timer_handle_t ir_access_timer = NULL;
 static esp_timer_handle_t none_access_timer = NULL;
 static esp_timer_handle_t Ontime_timer = NULL;
-static bool send_flag = false;
+static int send_flag = 0;
 static ACCESS_Packet_t ACCESS_Packet = {0};
 static float start_weight = 0;
 static void tracker_access_callback(void* arg)
@@ -188,7 +192,7 @@ void Smart_Water(void)
     uint32_t drink_end_tick = 0;          
     app_config_t* app_config = get_app_config();
     DRINK_Packet_t DRINK_Packet = {0};
-
+       // ESP_LOGI("TAG" ,"sensor_detected - %d\r\n", sensor_detected);
     // =========================================================================
     // 💡 1. 센서 상태 변경 감지
     // =========================================================================
@@ -196,9 +200,7 @@ void Smart_Water(void)
     {
         uint32_t changed_bits = sensor_detected ^ sensor_detected_buf;
         sensor_detected_buf = sensor_detected;
-        access_timer_Set(false, tracker_access_timer);
-        access_timer_Set(false, ir_access_timer);
-        access_timer_Set(false, none_access_timer);                
+
     // 1) TRACKER 상태 변화 처리 (상태가 실제로 변경되었을 때만 타이머 조작)
         if (changed_bits & TRACKER_ACCESS)
         {
@@ -206,7 +208,6 @@ void Smart_Water(void)
             access_timer_Set(is_active, tracker_access_timer);
             if (is_active) ESP_LOGI(TAG, "access tracker");
         }
-
         // 2) IR 상태 변화 처리
         if (changed_bits & IR_ACCESS)
         {
@@ -214,16 +215,21 @@ void Smart_Water(void)
             access_timer_Set(is_active, ir_access_timer);
             if (is_active) ESP_LOGI(TAG, "access ir");
         }
-
         // 3) 센서 미감지(NONE) 타이머 제어
         if (sensor_detected == 0)
         {
             if (send_flag)
             {
                 send_flag = false;
+                access_timer_Set(false, tracker_access_timer);  
+                access_timer_Set(false, ir_access_timer);  
                 access_timer_Set(true, none_access_timer);
                 ESP_LOGI(TAG, "access none");
             }
+        }
+        else 
+        {
+            access_timer_Set(false, none_access_timer);     
         }
     }
 
@@ -248,7 +254,7 @@ void Smart_Water(void)
 
     case SMART_RUN_VERIFY:
         // 5초가 가기 전에 센서가 끊기면 칼같이 끄고 대기 상태로 복귀
-        if (!sensor_detected & IR_ACCESS) 
+        if (!(sensor_detected & IR_ACCESS))
         {
             smart_state = SMART_IDLE;
             ESP_LOGI(TAG, "SMART: Sensor lost before 5s. Motor STOPPED.");
@@ -322,23 +328,27 @@ void Smart_Water(void)
                 {
                         Tracker_Device_t* Drink_Tracker = NULL;                        
                         int count = 0;
+                        Tracker_waterintake_end((uint32_t)(diff_weight));
                         for (int i = 0; i < TRACKER_DEVICE_MAX; i++) {
   
                             Drink_Tracker = Tracker_Diff_get_device(i);
                             if (Drink_Tracker != NULL) {
                                 memcpy(DRINK_Packet.DRINK_Tracker[count].Device_ID,Drink_Tracker->Device_ID,sizeof(DRINK_Packet.DRINK_Tracker[count].Device_ID));
-                                DRINK_Packet.DRINK_Tracker[count].duration_sec = duration_ceil(Drink_Tracker->Device_Time);
+                                DRINK_Packet.DRINK_Tracker[count].duration_sec = duration_ceil(Drink_Tracker->diff_Time);
                                 DRINK_Packet.DRINK_Tracker[count].rssi = Drink_Tracker->dev_info.rssi;
+                                DRINK_Packet.total_intake_ml = max(Drink_Tracker->Water_intake,0);
+                                Drink_Tracker->diff_Time = 0;
+                                Drink_Tracker->Water_intake = 0;
                                 count++;
                             }
                             if(count >= 5)
                             break;
                         }                        
                         DRINK_Packet.Tracker_count = count;
-                        Tracker_waterintake_end((uint32_t)(diff_weight));
+
                         DRINK_Packet.start_weight = start_weight;
                         DRINK_Packet.end_weight = loadcell_data_get();
-                        DRINK_Packet.total_intake_ml = max(diff_weight,0);
+
                         DRINK_Packet.duration_sec = duration_ceil(drink_end_tick);
                         mqtt_queue_send(MESSEGE_DRINK,&DRINK_Packet,sizeof(DRINK_Packet_t));
                 }
@@ -385,7 +395,8 @@ static void Opmode_task(void *pvParameter)
     esp_timer_start_periodic(Ontime_timer,    MIN_TO_US(15));
     set_motor_speed(NULL);
     vTaskDelay(1000 / portTICK_PERIOD_MS);
-
+    if(app_config->sleep_mode == 0 || app_config->sleep_mode == 2)
+        Night_Mode(app_config->sleep_mode == 0 ? false : true);
     while (1) {
         DBG_Resister_t* DBG_Resister = Debug_Get();
         vTaskDelay(100 / portTICK_PERIOD_MS);
@@ -400,7 +411,7 @@ static void Opmode_task(void *pvParameter)
         }
         else
         {
-            if(ota_enable())
+            if(ota_enable() || Water_empty_enable() || Water_low_enable() )
             {
                 start_motor_with_boost(0, 0);
             }

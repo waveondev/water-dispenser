@@ -11,6 +11,7 @@
 #include "ble_parse.h"
 #include "ble_task.h"
 #include "esp_mac.h"
+#include "FreeRTOS_CLI.h"
 static const char *TAG = __FILE__;
 static esp_timer_handle_t minute10_timer;
 
@@ -29,8 +30,7 @@ app_config_t app_config =
     .hx1_scale = 1000.0f,
     .hx1_offset = 0,
     .case_raw_data = 0,
-    .tof_sense_threshold_l = 50,
-    .tof_sense_threshold_r = 50,
+
     .motion_data_time = 60,
     .EFFECTIVE_DWELL_TIME = 5,
     .env_mode = "prod"
@@ -45,7 +45,6 @@ app_wifi_config_t wifi_config =
 app_facto_config_t facto_config = 
 {
     .hx1_scale = 1000.0f,
-    .case_raw_data = 0,
     .tof_sense_cal_l = 0,
     .tof_sense_cal_r = 0,
     .Device_Serial = ""
@@ -298,7 +297,7 @@ void reset_all_nvs_facto(void)
 #include "esp_log.h"
 #include <stdint.h>
 
-#define PRODUCTION_FLASH_ADDR    0x20FFF0
+#define PRODUCTION_FLASH_ADDR    0x204000
 
 
 uint32_t readProductionDate(void)
@@ -312,88 +311,99 @@ uint32_t readProductionDate(void)
 
     if(ret != ESP_OK)
     {
-        ESP_LOGE("MENUFACT", "Flash read failed: %s",
+        APP_String_printf( "Flash read failed: %s\r\n",
                  esp_err_to_name(ret));
         return 0;
     }
 
-    ESP_LOGI("MENUFACT", "Production Date: %08lX",
+    APP_String_printf( "Production Date: %08lX\r\n",
              (unsigned long)factory_days);
         
     return factory_days;
 }
 void dump_all_configurations(void)
 {
-    ESP_LOGI(TAG, "==================================================");
-    ESP_LOGI(TAG, "         [SYSTEM CONFIGURATION DUMP]              ");
-    ESP_LOGI(TAG, "==================================================");
+    APP_String_printf( "==================================================\r\n");
+    APP_String_printf( "         [SYSTEM CONFIGURATION DUMP]              \r\n");
+    APP_String_printf( "==================================================\r\n");
 
     // 1. APP 설정 출력
-    ESP_LOGI(TAG, "[APP CONFIG]");
-    ESP_LOGI(TAG, "  - Operation Mode       : %ld", app_config.op_mode);
-    ESP_LOGI(TAG, "  - Pump Clean Duration  : %ld sec", app_config.pump_clean_duration);
-    ESP_LOGI(TAG, "  - Filter Life Days     : %ld days", app_config.filter_life_days);
-    ESP_LOGI(TAG, "  - Moter Life Days     : %ld days", app_config.moter_life_days);
+    APP_String_printf( "[APP CONFIG]\r\n");
+    APP_String_printf( "  - Operation Mode       : %ld\r\n", app_config.op_mode);
+    APP_String_printf( "  - Pump Clean Duration  : %ld sec\r\n", app_config.pump_clean_duration);
+    APP_String_printf( "  - Filter Life Days     : %ld days\r\n", app_config.filter_life_days);
+    APP_String_printf( "  - Moter Life Days     : %ld days\r\n", app_config.moter_life_days);
 
-    ESP_LOGI(TAG, "  - Min Weight Threshold : %ld g", app_config.min_weight_threshold); // 구조체 멤버에 있으면 출력
-    ESP_LOGI(TAG, "  - Splash Delta         : %ld g", app_config.splash_delta_g);
-    ESP_LOGI(TAG, "  - Gateway RSSI Thr     : %ld dBm", app_config.gate_way_rssi_th);
-    ESP_LOGI(TAG, "  - HX1 Scale Factor     : %.2f", app_config.hx1_scale);
-    ESP_LOGI(TAG, "  - HX1 Tare Offset      : %ld", app_config.hx1_offset);
-    ESP_LOGI(TAG, "  - case_raw_data        : %d", app_config.case_raw_data);
-    
-    ESP_LOGI(TAG, "  - tof_sense_threshold_l: %ld", app_config.tof_sense_threshold_l);
-    ESP_LOGI(TAG, "  - tof_sense_threshold_r: %ld", app_config.tof_sense_threshold_r);
+    APP_String_printf( "  - Min Weight Threshold : %ld g\r\n", app_config.min_weight_threshold); // 구조체 멤버에 있으면 출력
+    APP_String_printf( "  - Splash Delta         : %ld g\r\n", app_config.splash_delta_g);
+    APP_String_printf( "  - Gateway RSSI Thr     : %ld dBm\r\n", app_config.gate_way_rssi_th);
+    APP_String_printf( "  - HX1 Scale Factor     : %.2f\r\n", app_config.hx1_scale);
+    APP_String_printf( "  - HX1 Tare Offset      : %ld\r\n", app_config.hx1_offset);
+    APP_String_printf( "  - case_raw_data        : %d\r\n", app_config.case_raw_data);
 
-    ESP_LOGI(TAG, "  - motion_data_time     : %ld", app_config.motion_data_time);
-    ESP_LOGI(TAG, "  - EFFECTIVE_DWELL_TIME : %ld", app_config.EFFECTIVE_DWELL_TIME);
-    ESP_LOGI(TAG, "  - env_mode             : %s", app_config.env_mode);
+    APP_String_printf( "  - motion_data_time     : %ld\r\n", app_config.motion_data_time);
+    APP_String_printf( "  - EFFECTIVE_DWELL_TIME : %ld\r\n", app_config.EFFECTIVE_DWELL_TIME);
+    APP_String_printf( "  - env_mode             : %s\r\n", app_config.env_mode);
+    APP_String_printf( "  - sleep_mode           : %d\r\n", app_config.sleep_mode);    
 
-    
-    ESP_LOGI(TAG, "--------------------------------------------------");
+    for (uint8_t i = 0; i < 10; i++) {
+        if(app_config.sleep_schedule[i].enabled)
+        {
+             APP_String_printf( "  [%d] slot_id: %d | enabled: %s | %02d:%02d ~ %02d:%02d | days_of_week: 0x%02X",
+                        i,
+                        app_config.sleep_schedule[i].slot_id,
+                        app_config.sleep_schedule[i].enabled ? "true" : "false",
+                        app_config.sleep_schedule[i].start_hour,
+                        app_config.sleep_schedule[i].start_minute,
+                        app_config.sleep_schedule[i].end_hour,
+                        app_config.sleep_schedule[i].end_minute,
+                        app_config.sleep_schedule[i].days_of_week);
+        }
+
+    }
+    APP_String_printf( "--------------------------------------------------\r\n");
 
     // 2. Wi-Fi 설정 출력
-    ESP_LOGI(TAG, "[WIFI CONFIG]");
+    APP_String_printf( "[WIFI CONFIG]\r\n");
     // SSID나 PASSWORD가 비어있으면 [EMPTY]로 센스있게 표기
-    ESP_LOGI(TAG, "  - Wi-Fi SSID           : %s", (wifi_config.conn_ssid[0] == '\0') ? "[EMPTY]" : (char*)wifi_config.conn_ssid);
-    ESP_LOGI(TAG, "  - Wi-Fi Password       : %s", (wifi_config.conn_password[0] == '\0') ? "[EMPTY]" : "********"); // 보안상 별표 표기 (원하시면 %s로 생자로 까셔도 됩니다)
-    ESP_LOGI(TAG, "--------------------------------------------------");
+    APP_String_printf( "  - Wi-Fi SSID           : %s\r\n", (wifi_config.conn_ssid[0] == '\0') ? "[EMPTY]" : (char*)wifi_config.conn_ssid);
+    APP_String_printf( "  - Wi-Fi Password       : %s\r\n", (wifi_config.conn_password[0] == '\0') ? "[EMPTY]" : "********\r\n"); // 보안상 별표 표기 (원하시면 %s로 생자로 까셔도 됩니다)
+    APP_String_printf( "--------------------------------------------------\r\n");
 
-    ESP_LOGI(TAG, "==================================================");
+    APP_String_printf( "==================================================\r\n");
 // 3. BLE 설정 출력
-    ESP_LOGI(TAG, "[MOTOR]");
-    ESP_LOGI(TAG, "  - MOTOR      : %d", motor_save_time);
+    APP_String_printf( "[MOTOR]\r\n");
+    APP_String_printf( "  - MOTOR      : %d\r\n", motor_save_time);
     
-    ESP_LOGI(TAG, "==================================================");
+    APP_String_printf( "==================================================\r\n");
     // 3. BLE 설정 출력
-    ESP_LOGI(TAG, "[FILTER]");
-    ESP_LOGI(TAG, "  - FILTER      : %d", filter_save_time);
-    ESP_LOGI(TAG, "==================================================");    
+    APP_String_printf( "[FILTER]\r\n");
+    APP_String_printf( "  - FILTER      : %d\r\n", filter_save_time);
+    APP_String_printf( "==================================================\r\n");    
 
-    ESP_LOGI(TAG, "[MENUFACT]");
+    APP_String_printf( "[MENUFACT]\r\n");
     // SSID나 PASSWORD가 비어있으면 [EMPTY]로 센스있게 표기
 
-    ESP_LOGI(TAG, "  - ontime_save  : %d", ontime_save);
-    ESP_LOGI(TAG, "  - motor_on_time_save : %d", motor_on_time_save);
-    ESP_LOGI(TAG, "  - active_time : %08x", active_time);
+    APP_String_printf( "  - ontime_save  : %d\r\n", ontime_save);
+    APP_String_printf( "  - motor_on_time_save : %d\r\n", motor_on_time_save);
+    APP_String_printf( "  - active_time : %08x\r\n", active_time);
 
-    ESP_LOGI(TAG, "--------------------------------------------------");
+    APP_String_printf( "--------------------------------------------------\r\n");
 
-    ESP_LOGI(TAG, "[motor_en] = %s",read_nvs_motor_en_flag()?"true":"false" );
+    APP_String_printf( "[motor_en] = %s\r\n",read_nvs_motor_en_flag()?"true":"false" );
     
     
     
-    ESP_LOGI(TAG, "[FACTO CONFIG]");
+    APP_String_printf( "[FACTO CONFIG]\r\n");
     // SSID나 PASSWORD가 비어있으면 [EMPTY]로 센스있게 표기
 
-    ESP_LOGI(TAG, "  - facto scale          : %.2f", facto_config.hx1_scale);
-    ESP_LOGI(TAG, "  - case_raw_data        : %d", facto_config.case_raw_data);
-    ESP_LOGI(TAG, "  - tof_sense_cal_l      : %d", facto_config.tof_sense_cal_l);
-    ESP_LOGI(TAG, "  - tof_sense_cal_r      : %d", facto_config.tof_sense_cal_r);
-    ESP_LOGI(TAG, "  - facto serial         : %s", (facto_config.Device_Serial[0] == '\0') ? "[EMPTY]" : (char*)facto_config.Device_Serial);
-    ESP_LOGI(TAG, "--------------------------------------------------");
+    APP_String_printf( "  - facto scale          : %.2f\r\n", facto_config.hx1_scale);
+    APP_String_printf( "  - tof_sense_cal_l      : %d\r\n", facto_config.tof_sense_cal_l);
+    APP_String_printf( "  - tof_sense_cal_r      : %d\r\n", facto_config.tof_sense_cal_r);
+    APP_String_printf( "  - facto serial         : %s\r\n", (facto_config.Device_Serial[0] == '\0') ? "[EMPTY]" : (char*)facto_config.Device_Serial);
+    APP_String_printf( "--------------------------------------------------\r\n");
 
-    ESP_LOGI(TAG, "[Registation] = %s",read_nvs_registration_flag()?"true":"false" );
+    APP_String_printf( "[Registation] = %s\r\n",read_nvs_registration_flag()?"true":"false" );
     
     readProductionDate();
 }
@@ -443,7 +453,6 @@ void load_app_configuration(void)
         ESP_LOGI(TAG,"[CONFIG] NVS에서 시스템 설정 로드 성공! (opmode = %d 저울 Offset: %d)\r\n", 
                           app_config.op_mode, app_config.hx1_offset);
     }
-    app_config.case_raw_data = facto_config.case_raw_data;
     app_config.hx1_scale = facto_config.hx1_scale;
 }
 
@@ -868,7 +877,7 @@ void NVS_Flash_init(void)
     load_ontime_time();
     load_motor_ontime_time();
     load_rtc_init_time();
-    dump_all_configurations();
+    //dump_all_configurations();
     //app_config.gate_way_rssi_th = -100;
 }
 

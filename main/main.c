@@ -127,7 +127,7 @@ void app_main(void)
     qc_mode = button_task_init();
     init_motor_ledc(qc_mode);
 
-    sensor_init();
+    sensor_init(qc_mode);
 
     
   

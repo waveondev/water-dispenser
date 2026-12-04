@@ -476,7 +476,7 @@ static bool connectToBrokerWithBackoffRetries(
          * 여기서는 Disconnect 호출하지 않음.
          */
         LogError(("TLS connection failed: %d", tlsStatus));
-
+        (void) Mbedtls_Pkcs11_Disconnect(pNetworkContext);
         /*
          * 다음 재시도 Backoff
          */
