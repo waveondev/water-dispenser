@@ -64,7 +64,7 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     WATER_MAJOR=1
     WATER_MINOR=2
-    WATER_PATCH=6
+    WATER_PATCH=7
     MOTOR_I2C_MODE=0
     JIGMODE=0
 )
