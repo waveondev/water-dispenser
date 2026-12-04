@@ -693,7 +693,7 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
         delay_scan_timer_cb(NULL);
 
         return 0;
-    case BLE_GAP_EVENT_NOTIFY_RX:
+        case BLE_GAP_EVENT_NOTIFY_RX:
 
         uint8_t rx_buffer[64] = {0};
         uint16_t data_len = OS_MBUF_PKTLEN(event->notify_rx.om);
