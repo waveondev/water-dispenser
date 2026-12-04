@@ -244,6 +244,7 @@ void Smart_Water(void)
         {
             splash_count = 0;
             water_fault_disable(WATER_SPLASHING_FAULT);
+            Tracker_session_reset();  // 이전 세션의 트래커 시간이 이번 drink에 섞이지 않도록
             // 💡 1. 센서 감지 즉시 시작 무게 저장
             start_weight = loadcell_data_get();
             smart_timer_target = current_tick + ((app_config->EFFECTIVE_DWELL_TIME*1000) / portTICK_PERIOD_MS);

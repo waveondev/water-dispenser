@@ -163,12 +163,26 @@ void Tracker_waterintake_end(uint32_t Weight)
     }
     ESP_LOGI(TAG,"=====================================================\n");
 }
+// 음수 세션 시작 시 호출: 이전 세션(음수량 1g 이하로 정산 안 됨, 배분 0ml 등)의
+// 시간/배분량이 남아 있으면 꺼진 트래커가 다음 drink participants에 붙어 올라감
+void Tracker_session_reset(void)
+{
+    for (int i = 0; i < TRACKER_DEVICE_MAX; i++) {
+        if (Tracker_Device[i] != NULL) {
+            Tracker_Device[i]->Device_Time = 0;
+            Tracker_Device[i]->diff_Time = 0;
+            Tracker_Device[i]->Water_intake = 0;
+        }
+    }
+}
+
 void Tracker_Device_disable(int i)
 {
     if(i >= TRACKER_DEVICE_MAX || i < 0) return;
 
     Tracker_Device[i]->total_Device_Time += Tracker_Device[i]->Device_Time;
-    Tracker_Device[i]->diff_Time = Tracker_Device[i]->Device_Time;
+    // 한 세션 안에서 이탈 후 재진입해도 시간이 누적되도록 += (세션 시작 시 0으로 초기화됨)
+    Tracker_Device[i]->diff_Time += Tracker_Device[i]->Device_Time;
     Tracker_Device[i]->Enable = 0;
     Tracker_Device[i]->Device_Time = 0;
 }

@@ -29,4 +29,5 @@ void Tracker_In_ID(dev_info_t* dev_info, char* Tracker_ID);
 void Create_Tracker_Capture_Task(void);
 void dump_tracker_all_devices(void);
 void Tracker_waterintake_end(uint32_t Weight);
+void Tracker_session_reset(void);
 #endif
