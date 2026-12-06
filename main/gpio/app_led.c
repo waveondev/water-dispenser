@@ -24,7 +24,7 @@ static int wifi_conn_enable = 0;
 static int hardware_tick = 0;
 static bool hardware_flag = false;
 #define LED_TASK_DELAY 10
-static uint8_t LED_brightness_value = LED_BRIGHTNESS_MAX;
+
 static bool qc_mode = false;
 
 typedef struct {
@@ -48,7 +48,6 @@ static int button_enable = 0;
 void LED_Bright_Set(bool sleep,uint8_t value)
 {
     sleep_mode = sleep;
-    LED_brightness_value = value;
 }
 void button_press(void)
 {
@@ -376,18 +375,18 @@ static void LED_task(void *pvParameter)
     init_led_strip();
     if(qc_mode == true)
     {
-        set_rgb_len_no_Breathing(0,0,0,LED_brightness_value);
+        set_rgb_len_no_Breathing(0,0,0,LED_BRIGHTNESS_MAX);
         vTaskDelay(pdMS_TO_TICKS(500));
         set_rgb_len_no_Breathing(0,0,0,0);
         vTaskDelay(pdMS_TO_TICKS(500));
-        set_rgb_len_no_Breathing(0,0,0,LED_brightness_value);
+        set_rgb_len_no_Breathing(0,0,0,LED_BRIGHTNESS_MAX);
         vTaskDelay(pdMS_TO_TICKS(500));
         set_rgb_len_no_Breathing(0,0,0,0);
         vTaskDelay(pdMS_TO_TICKS(500));    
     }
     else
     {
-        set_rgb_len_no_Breathing(0,0,0,LED_brightness_value);
+        set_rgb_len_no_Breathing(0,0,0,LED_BRIGHTNESS_MAX);
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 
@@ -425,34 +424,30 @@ static void LED_task(void *pvParameter)
             if(button_state)
             {
                 switch(button_state) {
-                    case 1: set_rgb_len_no_Breathing(0, LED_brightness_value, 0, 0); break;
-                    case 2:  set_rgb_len_no_Breathing(0, 0, LED_brightness_value, 0);; break;
-                    case 3:  set_rgb_len_no_Breathing(0, 0, 0, LED_brightness_value);; break;
+                    case 1: set_rgb_len_no_Breathing(0, LED_BRIGHTNESS_MAX, 0, 0); break;
+                    case 2:  set_rgb_len_no_Breathing(0, 0, LED_BRIGHTNESS_MAX, 0);; break;
+                    case 3:  set_rgb_len_no_Breathing(0, 0, 0, LED_BRIGHTNESS_MAX);; break;
                     default: break;
                 }
             }
        
             else if(IR_enable())
             {
-                set_rgb_len_no_Breathing(0,0,255,0);
+                set_rgb_len_no_Breathing(0,0,LED_BRIGHTNESS_MAX,0);
             }
             else if(Beacon_enable())
             {
-                set_rgb_len_no_Breathing(0,255,0,0);
+                set_rgb_len_no_Breathing(0,LED_BRIGHTNESS_MAX,0,0);
             }
             else 
 #endif      
-            //if(LED_brightness_value == 0)
-            {
-                //set_rgb_len_no_Breathing(0,0,0,0); 
-            }
 
             if (ota_enable()) {
-                Breathing_Setup(1,2,0,LED_brightness_value,COLOR_W100_LIGHT_YELLOW);
+                Breathing_Setup(1,2,0,LED_BRIGHTNESS_MAX,COLOR_W100_LIGHT_YELLOW);
                 Breathing_LED();
             }                  
             else if (pairing_enable()) {
-                Breathing_Setup(1,2,0,LED_brightness_value,COLOR_W100_BLUE);
+                Breathing_Setup(1,2,0,LED_BRIGHTNESS_MAX,COLOR_W100_BLUE);
                 Breathing_LED();
             }    
             else if(button_enable)

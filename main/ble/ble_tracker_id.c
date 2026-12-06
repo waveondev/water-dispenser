@@ -10,6 +10,7 @@
 #include "ble_task.h"
 #include "ble_parse.h"
 #include "app_sensor.h"
+#include "FreeRTOS_CLI.h"
 static const char *TAG = __FILE__;
 void Tracker_Device_disable(int i);
 
@@ -43,31 +44,31 @@ Tracker_Device_t* Get_Tracker_Device(uint8_t* addr)
 void dump_tracker_device_info(const char* label, const Tracker_Device_t* dev)
 {
     if (dev == NULL) {
-        ESP_LOGI(TAG,"%s: [ NULL ]", label);
+        APP_String_printf("%s: [ NULL ]\r\n", label);
         return;
     }
     
-    ESP_LOGI(TAG,"%s", label);
+    APP_String_printf("%s\r\n", label);
   
-    ESP_LOGI(TAG," Device_ID       : %s", dev->Device_ID);
+    APP_String_printf(" Device_ID       : %s\r\n", dev->Device_ID);
 
-    ESP_LOGI(TAG," total_Device_Time : %ld", dev->total_Device_Time);
-    ESP_LOGI(TAG," Device_Time       : %ld", dev->Device_Time);
-    ESP_LOGI(TAG," Disable_Time      : %ld", dev->Disable_Time);
-    ESP_LOGI(TAG," detect_time       : %ld", dev->detect_time);
-    ESP_LOGI(TAG," diff_Time         : %ld", dev->diff_Time);
-    ESP_LOGI(TAG," Enable            : %ld", dev->Enable);
-    ESP_LOGI(TAG," Water_intake      : %ld", dev->Water_intake);
+    APP_String_printf(" total_Device_Time : %ld\r\n", dev->total_Device_Time);
+    APP_String_printf(" Device_Time       : %ld\r\n", dev->Device_Time);
+    APP_String_printf(" Disable_Time      : %ld\r\n", dev->Disable_Time);
+    APP_String_printf(" detect_time       : %ld\r\n", dev->detect_time);
+    APP_String_printf(" diff_Time         : %ld\r\n", dev->diff_Time);
+    APP_String_printf(" Enable            : %ld\r\n", dev->Enable);
+    APP_String_printf(" Water_intake      : %ld\r\n", dev->Water_intake);
 
-    ESP_LOGI(TAG," ---- dev_info ----");
+    APP_String_printf(" ---- dev_info ----\r\n");
 
-    ESP_LOGI(TAG," addr             : ");
-    ESP_LOG_BUFFER_HEXDUMP(TAG, dev->dev_info.addr, sizeof(dev->dev_info.addr), ESP_LOG_INFO);
+    APP_String_printf(" addr             : ");
+    APP_String_printf("%02x%02x%02x%02x%02x%02x\r\n",dev->dev_info.addr[0],dev->dev_info.addr[1],dev->dev_info.addr[2],dev->dev_info.addr[3],dev->dev_info.addr[4],dev->dev_info.addr[5]);
 
-    ESP_LOGI(TAG," name             : %s", dev->dev_info.name);
-    ESP_LOGI(TAG," rssi             : %d", dev->dev_info.rssi);
-
-    ESP_LOGI(TAG,"-----------------------------");
+    APP_String_printf(" name             : %s\r\n", dev->dev_info.name);
+    APP_String_printf(" rssi             : %d\r\n", dev->dev_info.rssi);
+    APP_String_printf(" env              : %s\r\n", dev->dev_info.env_data);
+    APP_String_printf("-----------------------------\r\n");
 
     client_info_t* client = get_conn_client_by_mac(dev->dev_info.addr);
     if(client != NULL)
@@ -76,11 +77,11 @@ void dump_tracker_device_info(const char* label, const Tracker_Device_t* dev)
         const Motion_Packet_t* res = &client->health_res;
         fault_code fc = client->health_res.health_data_res.fault_flag;
 
-        ESP_LOGI(TAG, "Uptime: %" PRIu32 "s | Bat: %u%% (%uV) | FW: v%u.%u.%u | RSSI: %d dBm",
+        APP_String_printf( "Uptime: %" PRIu32 "s | Bat: %u%% (%uV) | FW: v%u.%u.%u | RSSI: %d dBm\r\n",
                 res->health_data_res.uptime_sec, res->health_data_res.Bat_Level, res->health_data_res.Bat_Voltage,
                 res->health_data_res.major, res->health_data_res.minor, res->health_data_res.patch, res->health_data_res.target_rssi);
 
-        ESP_LOGI(TAG, "Fault[0x%02X] -> BatStat:%u, IMU_Err:%u, BLE_Err:%u, Storage:%u, ResetReason:%u",
+        APP_String_printf( "Fault[0x%02X] -> BatStat:%u, IMU_Err:%u, BLE_Err:%u, Storage:%u, ResetReason:%u\r\n",
                 fc.byte,
                 fc.bit.Bat_Status,
                 fc.bit.IMU_Err,
@@ -94,13 +95,13 @@ void dump_tracker_device_info(const char* label, const Tracker_Device_t* dev)
 // 2. 전체 Tracker_Device 배열 및 UNKNOWN 객체를 덤프하는 함수
 void dump_tracker_all_devices(void)
 {
-    ESP_LOGI(TAG,"\n==================== TRACKER DEVICE DUMP START ====================\n");
+    APP_String_printf("\n==================== TRACKER DEVICE DUMP START ====================\r\n");
     
     // 2-1. Tracker_UNKNOWN 구조체 덤프
     dump_tracker_device_info("[ Tracker_UNKNOWN Object ]", &Tracker_UNKNOWN);
 
     // 2-2. Tracker_Device 포인터 배열 덤프
-    ESP_LOGI(TAG,"[ Tracker_Device Array (Max: %d) ]\n", TRACKER_DEVICE_MAX);
+    APP_String_printf("[ Tracker_Device Array (Max: %d) ]\r\n", TRACKER_DEVICE_MAX);
     
     int active_count = 0;
     for (int i = 0; i < TRACKER_DEVICE_MAX; i++) {
@@ -113,10 +114,10 @@ void dump_tracker_all_devices(void)
     }
     
     if (active_count == 0) {
-        ESP_LOGI(TAG,"  (배열이 비어있습니다. 등록된 디바이스가 없습니다.)\n");
+        APP_String_printf("  (배열이 비어있습니다. 등록된 디바이스가 없습니다.)\r\n");
     }
 
-    ESP_LOGI(TAG,"===================== TRACKER DEVICE DUMP END =====================\n\n");
+    APP_String_printf("===================== TRACKER DEVICE DUMP END =====================\r\n");
 }
 void Tracker_waterintake_end(uint32_t Weight)
 {
@@ -136,7 +137,7 @@ void Tracker_waterintake_end(uint32_t Weight)
     // 예외 처리: 아무도 마시지 않았다면 리턴
     if (total_time_sum == 0) 
     {
-        Tracker_UNKNOWN.Water_intake += Weight;
+        Tracker_UNKNOWN.Water_intake = Weight;
         return;
     }
 
@@ -167,6 +168,9 @@ void Tracker_waterintake_end(uint32_t Weight)
 // 시간/배분량이 남아 있으면 꺼진 트래커가 다음 drink participants에 붙어 올라감
 void Tracker_session_reset(void)
 {
+    Tracker_UNKNOWN.Device_Time = 0;
+    Tracker_UNKNOWN.diff_Time = 0;
+    Tracker_UNKNOWN.Water_intake = 0;    
     for (int i = 0; i < TRACKER_DEVICE_MAX; i++) {
         if (Tracker_Device[i] != NULL) {
             Tracker_Device[i]->Device_Time = 0;
@@ -202,7 +206,10 @@ bool Tracker_device_time_add(int i)
     }
     return ret;
 }   
-
+Tracker_Device_t* Tracker_UNKNOWN_device(void)
+{
+    return &Tracker_UNKNOWN;
+}
 Tracker_Device_t* Tracker_Diff_get_device(int i)
 {
     // 🌟 배열을 처음부터 끝까지 스캔하며 중복 검사 및 빈자리 탐색

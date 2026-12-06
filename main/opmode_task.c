@@ -30,7 +30,7 @@ static void opmode_timer_callback(void* arg)
 {
     //ESP_LOGI(TAG, "3초 동안 추가 입력이 없어 현재 모드로 확정합니다: %d", current_opmode);
     app_nvs_save_set();
-    shadow_mqtt_send(CURRUNT_MODE,&current_opmode,true);
+
      //   water_fault_enable(WATER_MODECHANGE);
     //water_fault_disable(WATER_MODECHANGE);
     // TODO: 여기에 모드가 최종 확정되었을 때 실행할 동작(예: 화면 갱신, 실제 하드웨어 제어 등)을 넣으세요.
@@ -90,6 +90,7 @@ void Opmode_Set(uint32_t* mode)
             current_opmode = OP_MODE_NORMAL;
         else
             current_opmode = OP_MODE_SLEEP;
+        shadow_mqtt_send(CURRUNT_MODE,&current_opmode,true);
     }
     water_empty_count_clear();
     water_low_count_clear();
@@ -344,12 +345,19 @@ void Smart_Water(void)
                             }
                             if(count >= 5)
                             break;
-                        }                        
+                        }                      
+                        if(count == 0)
+                        {
+                            Drink_Tracker = Tracker_UNKNOWN_device();
+                            DRINK_Packet.total_intake_ml = max(Drink_Tracker->Water_intake,0);
+                            Drink_Tracker->Water_intake = 0;
+                        }
+                            
                         DRINK_Packet.Tracker_count = count;
-
+                            
                         DRINK_Packet.start_weight = start_weight;
                         DRINK_Packet.end_weight = loadcell_data_get();
-
+  
                         DRINK_Packet.duration_sec = duration_ceil(drink_end_tick);
                         mqtt_queue_send(MESSEGE_DRINK,&DRINK_Packet,sizeof(DRINK_Packet_t));
                 }
@@ -412,7 +420,7 @@ static void Opmode_task(void *pvParameter)
         }
         else
         {
-            if(ota_enable() || Water_empty_enable() || Water_low_enable() )
+            if(ota_enable())
             {
                 start_motor_with_boost(0, 0);
             }

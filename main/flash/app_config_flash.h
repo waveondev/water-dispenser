@@ -38,6 +38,7 @@ typedef struct{
     char env_mode[16];               // "dev" 또는 "prod" 저장용
     sleep_schedule_slot_t sleep_schedule[MAX_SLEEP_SCHEDULES];
     int sleep_mode;
+    bool filter_alert_enabled;
     char mqtt_url[44];              // (선택) 서버 주소 저장용
 }app_config_t;
 
@@ -47,10 +48,6 @@ typedef struct{
     uint8_t conn_ssid[BLE_DEVICENAME_LEN];
     uint8_t conn_password[WIFI_PASSWORD_LEN];
 }app_wifi_config_t;
-
-typedef struct{
-    uint8_t ble_device_name[BLE_DEVICENAME_LEN];
-}app_ble_config_t;
 
 typedef struct{
     float hx1_scale;

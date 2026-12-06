@@ -11,6 +11,14 @@
 #include "ble_parse.h"
 #include "ble_task.h"
 #include "jobs_mqtt.h"
+#include "esp_random.h"
+#include "opmode_task.h"
+#include "ble_tracker_id.h"
+#include "esp_wifi.h"
+#include "esp_sntp.h"  // v5.x 호환용
+#include "clock.h"
+#include "math.h"
+#include <time.h>
 static const char *TAG = __FILE__;
 
 static uint16_t water_fault_code = 0;
@@ -38,11 +46,35 @@ void water_fault_disable(uint16_t status)
     }
 }
 
+void generate_uuid_v4(char *buffer, size_t buffer_size)
+{
+    if (buffer == NULL || buffer_size < 37) {
+        return;
+    }
+
+    uint8_t bytes[16];
+    // ESP32 하드웨어 RNG로 16바이트(128비트) 완전 난수 생성
+    esp_fill_random(bytes, sizeof(bytes));
+
+    // RFC 4122 표준 UUID v4 필수 비트 마스킹
+    bytes[6] = (bytes[6] & 0x0F) | 0x40; // Version 4 (0100xxxx)
+    bytes[8] = (bytes[8] & 0x3F) | 0x80; // Variant 1 (10xxxxxx -> 8, 9, a, b)
+
+    snprintf(buffer, buffer_size,
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+             bytes[0], bytes[1], bytes[2], bytes[3],
+             bytes[4], bytes[5],
+             bytes[6], bytes[7],
+             bytes[8], bytes[9],
+             bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
+}
+
 #define G_UUID
 static cJSON* Get_cJSON_Header(messege_tx_mqtt_cmd_e cmd,  tracker_mqtt_packet_t* tracker_mqtt_packet)
 {
-
-    uint32_t current_timestamp = (uint32_t)(esp_log_timestamp() / 1000); // 예시: 실제 UTC epoch sec 적용
+    time_t now;
+    time(&now);
+    uint32_t current_timestamp = (uint32_t)now;
     client_info_t* client = NULL;
     if(tracker_mqtt_packet != NULL)
         client = get_conn_client_by_mac(tracker_mqtt_packet->mac);
@@ -52,19 +84,15 @@ static cJSON* Get_cJSON_Header(messege_tx_mqtt_cmd_e cmd,  tracker_mqtt_packet_t
     /* Root 레벨 필수 필드 추가 */
     char buffer[40];
     app_config_t* app_config = get_app_config();
+    generate_uuid_v4(buffer,sizeof(buffer));
+    cJSON_AddStringToObject(root, "id", buffer); /* 실제로는 uuid 생성 함수 사용 */
     if(TRACKER_MESSEGE_ACTIVITY <= cmd)
     {
-        sprintf(buffer,"123e4567-e89b-12d3-5431-%012u", (unsigned int)client->start_res_seq);
-        cJSON_AddStringToObject(root, "id", buffer); /* 실제로는 uuid 생성 함수 사용 */
-
         cJSON_AddStringToObject(root, "env", app_config->env_mode);
         cJSON_AddStringToObject(root, "device_type", "pallo"); 
     }
     else
     {
-        sprintf(buffer,"123e4567-e89b-12d3-5431-%012u", (unsigned int)esp_log_timestamp());
-        cJSON_AddStringToObject(root, "id", buffer); /* 실제로는 uuid 생성 함수 사용 */
-        //cJSON_AddStringToObject(root, "id", "123e4567-e89b-12d3-a456-426614174000"); /* 실제로는 uuid 생성 함수 사용 */
         cJSON_AddStringToObject(root, "env", app_config->env_mode);
         cJSON_AddStringToObject(root, "device_type", CONFIG_DEVICE_TYPE); 
     }
@@ -137,12 +165,7 @@ static cJSON* Get_cJSON_Header(messege_tx_mqtt_cmd_e cmd,  tracker_mqtt_packet_t
 
     return root;
 }
-#include "opmode_task.h"
-#include "ble_tracker_id.h"
-#include "esp_wifi.h"
-#include "esp_sntp.h"  // v5.x 호환용
-#include "clock.h"
-#include "math.h"
+
 static cJSON* Get_cJSON_Data(mqtt_packet_t* mqtt_packet)
 {
     cJSON *data_obj = cJSON_CreateObject();
@@ -165,7 +188,7 @@ static cJSON* Get_cJSON_Data(mqtt_packet_t* mqtt_packet)
     cJSON *state = NULL;
     // 3. reported 객체 생성 ({})
     cJSON *reported = NULL;
-
+    char buffer[40];
     // 현재 연결된 AP 정보 가져오기 (성공 시 ESP_OK 반환)
     if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) 
     {
@@ -210,7 +233,8 @@ static cJSON* Get_cJSON_Data(mqtt_packet_t* mqtt_packet)
         break;
         case MESSEGE_ACCESS:
             Tracker_Name = GetTracker_Id_Name();
-            cJSON_AddStringToObject(data_obj, "access_id", "1234");
+            generate_uuid_v4(buffer,sizeof(buffer));
+            cJSON_AddStringToObject(data_obj, "access_id", buffer);
             if(Tracker_Name != NULL)
             {
                 cJSON_AddStringToObject(data_obj, "source", "tracker");
@@ -236,7 +260,8 @@ static cJSON* Get_cJSON_Data(mqtt_packet_t* mqtt_packet)
             
         break;
         case MESSEGE_DRINK:
-            cJSON_AddStringToObject(data_obj, "drink_id", "550e8400-e29b-41d4-a716-446655440000");
+            generate_uuid_v4(buffer,sizeof(buffer));
+            cJSON_AddStringToObject(data_obj, "drink_id", buffer);
 
             if(mqtt_packet->data != NULL)
             {
@@ -594,15 +619,16 @@ static cJSON* Get_cJSON_Data_for_Tracker(messege_tx_mqtt_cmd_e cmd, tracker_mqtt
         client = get_conn_client_by_mac(tracker_mqtt_packet->mac);
     if(data_obj == NULL)
         return data_obj;
-
+    char buffer[40];
     switch(cmd)
     {
         case TRACKER_MESSEGE_ACTIVITY:
+            generate_uuid_v4(buffer,sizeof(buffer));
             snprintf(dynamicMacStr, sizeof(dynamicMacStr), "PALLO_%02X%02X%02X%02X%02X%02X",
             tracker_mqtt_packet->mac[0], tracker_mqtt_packet->mac[1], tracker_mqtt_packet->mac[2],
              tracker_mqtt_packet->mac[3], tracker_mqtt_packet->mac[4], tracker_mqtt_packet->mac[5]);
             cJSON_AddStringToObject(data_obj, "tracker_id", dynamicMacStr); // 예: "TRACKER_AABBCCDDEEFF"        
-            cJSON_AddStringToObject(data_obj, "activity_id", "123e4567-e89b-12d3-a456-426614174000");
+            cJSON_AddStringToObject(data_obj, "activity_id", buffer);
             cJSON_AddNumberToObject(data_obj, "seq_num", packet->motion_data.seq);
             cJSON_AddNumberToObject(data_obj, "total_points", tracker_mqtt_packet->total_points);            
             cJSON_AddNumberToObject(data_obj, "send_points", tracker_mqtt_packet->send_points);

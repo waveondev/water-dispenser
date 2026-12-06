@@ -6,6 +6,7 @@ typedef struct {
     uint8_t addr[6];
     char name[32];
     int8_t rssi;
+    uint8_t env_data[21];
 } dev_info_t;
 typedef struct{
     char Device_ID[32];
@@ -23,6 +24,7 @@ typedef struct{
 Tracker_Device_t* Get_Tracker_Device(uint8_t* addr);
 Tracker_Device_t* GetTracker_Id_Name(void);
 Tracker_Device_t* Tracker_Diff_get_device(int i);
+Tracker_Device_t* Tracker_UNKNOWN_device(void);
 
 bool GetTracker_Id_active(void);
 void Tracker_In_ID(dev_info_t* dev_info, char* Tracker_ID);

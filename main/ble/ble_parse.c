@@ -318,6 +318,7 @@ void BLE_APP_Command(uint8_t* data, uint16_t len)
                         if (ssid_val && cJSON_IsString(ssid_val)) {
                             const char* ssid = ssid_val->valuestring;
                             const char* pwd = (pwd_val && cJSON_IsString(pwd_val)) ? pwd_val->valuestring : "";
+                            write_nvs_registration_flag(false);
 
                             ESP_LOGI(TAG,"[BLE_SEC] 연결 시작 ➔ SSID: %s\n", ssid);
                             app_wifi_config_t* wifi_config = get_wifi_config();

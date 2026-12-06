@@ -22,6 +22,7 @@
 #include "aws_iot_task.h"
 #include "esp_central.h"
 #include "app_led.h"
+#include "FreeRTOS_CLI.h"
 static const char *TAG = __FILE__;
 
 #define SEC_TO_US(sec) ((uint64_t)(sec) * 1000000ULL)
@@ -210,12 +211,12 @@ void print_connected_clients(void)
 
         if (client->is_connected) 
         {
-            ESP_LOGI(TAG,
+            APP_String_printf(
                     "[%d] conn_handle=%u, "
                     "MAC=%02X:%02X:%02X:%02X:%02X:%02X, "
                     "timer_count=%lu, "
                     "xMotionTimer=%p, "
-                    "xtimer=%p",
+                    "xtimer=%p\r\n",
                     i,
                     client->conn_handle,
                     client->mac_addr[0],
@@ -359,14 +360,14 @@ static void Tracker_Motion_send(TimerHandle_t xTimer) {
 #define BLACK_LIST_COUNT 2
 typedef struct {
     /* [Group 1] 4바이트 정렬 멤버 (총 28 바이트) */
-    TimerHandle_t xMotionTimer;     // 4B (Offset 0)
+    TimerHandle_t xblacktimer;     // 4B (Offset 0)
     uint8_t mac[6];
 } black_info_t;
 black_info_t black_info[BLACK_LIST_COUNT];
 bool Black_check(uint8_t* mac)
 {
     for (int i = 0; i < BLACK_LIST_COUNT; i++) {
-        if (black_info[i].xMotionTimer != NULL) {
+        if (black_info[i].xblacktimer != NULL) {
             if(memcmp(black_info[i].mac,mac,6) == 0)
                 return false;
         }
@@ -375,8 +376,8 @@ bool Black_check(uint8_t* mac)
 }
 static void Black_Timeout(TimerHandle_t xTimer) {
     for (int i = 0; i < BLACK_LIST_COUNT; i++) {
-        if (black_info[i].xMotionTimer == xTimer) {
-            black_info[i].xMotionTimer = NULL; // = 로 수정 및 Delete 전 초기화
+        if (black_info[i].xblacktimer == xTimer) {
+            black_info[i].xblacktimer = NULL; // = 로 수정 및 Delete 전 초기화
             xTimerDelete(xTimer, 0);
             return;
         }
@@ -387,12 +388,12 @@ void black_list_init(uint8_t* mac, uint32_t sec)
     if (mac == NULL || sec == 0) return; // 0초 들어올 때 FreeRTOS Assert 리셋 방지
     
     for (int i = 0; i < BLACK_LIST_COUNT; i++) {
-        if (black_info[i].xMotionTimer == NULL) {
+        if (black_info[i].xblacktimer == NULL) {
             memcpy(black_info[i].mac, mac, 6);
-            black_info[i].xMotionTimer = xTimerCreate("health", pdMS_TO_TICKS(sec * 1000), pdFALSE, NULL, Black_Timeout);
-            if (black_info[i].xMotionTimer != NULL) {
+            black_info[i].xblacktimer = xTimerCreate("black", pdMS_TO_TICKS(sec * 1000), pdFALSE, NULL, Black_Timeout);
+            if (black_info[i].xblacktimer != NULL) {
                 client_terminate(mac);
-                xTimerStart(black_info[i].xMotionTimer, 0);
+                xTimerStart(black_info[i].xblacktimer, 0);
             }
             break; // 1개 슬롯만 등록 후 루프 종료
         }
@@ -882,8 +883,6 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
             &&  aws_connected_state() && strcmp(env_data, app_config->env_mode) == 0
         )
         {
-
-
             // [패킷 수신 처리 블록]
             if (!g_is_connecting && count_client() < (CONFIG_BT_NIMBLE_MAX_CONNECTIONS - 1)) {
                 
@@ -920,7 +919,7 @@ static int ble_spp_server_gap_event(struct ble_gap_event *event, void *arg)
         {
             return 0; // 다른 서비스 UUID는 차단
         }
-
+        strcpy((char*)dev_list.env_data, env_data);    
         // 최신 이름과 RSSI 데이터 업데이트 저장
         strcpy(dev_list.name, current_packet_name);
         dev_list.rssi = event->disc.rssi;

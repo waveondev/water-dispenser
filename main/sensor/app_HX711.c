@@ -190,11 +190,9 @@ void HX711_Sensing(void)
             }       
         }
         else
-        {
+        {         
             if(led_bit_status(WATER_LOW_BIT))
             {
-                void water_empty_count_clear(void);
-                water_empty_count_clear();
                 led_bit_disable(WATER_LOW_BIT);
                 water_fault_disable(WATER_LOW_FAULT);
             }

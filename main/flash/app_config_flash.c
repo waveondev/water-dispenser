@@ -349,7 +349,7 @@ void dump_all_configurations(void)
     for (uint8_t i = 0; i < 10; i++) {
         if(app_config.sleep_schedule[i].enabled)
         {
-             APP_String_printf( "  [%d] slot_id: %d | enabled: %s | %02d:%02d ~ %02d:%02d | days_of_week: 0x%02X",
+             APP_String_printf( "  -[%d] slot_id: %d | enabled: %s | %02d:%02d ~ %02d:%02d | days_of_week: 0x%02X\r\n",
                         i,
                         app_config.sleep_schedule[i].slot_id,
                         app_config.sleep_schedule[i].enabled ? "true" : "false",
@@ -361,6 +361,7 @@ void dump_all_configurations(void)
         }
 
     }
+    APP_String_printf( "  - filter_alert_enabled : %d\r\n", app_config.filter_alert_enabled);    
     APP_String_printf( "--------------------------------------------------\r\n");
 
     // 2. Wi-Fi 설정 출력

@@ -7,7 +7,7 @@
 
 DBG_Resister_t DBG_Resister;
 
-
+uint32_t readProductionDate(void);
 DBG_Resister_t* Debug_Get(void)
 {
 	return &DBG_Resister;
@@ -36,6 +36,8 @@ void print_mac_address(void)
     snprintf(mac_str, sizeof(mac_str), "%02X%02X%02X%02X%02X%02X",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
+
+	readProductionDate();
     ESP_LOGI("MAC", "String Format: %s", mac_str);
 }
 

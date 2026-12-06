@@ -139,8 +139,6 @@ void app_main(void)
     #if 1
         opmode_task_init();
         Create_Tracker_Capture_Task();
-        
-        
         wifi_init();
         aws_iot_task_init();
     #endif

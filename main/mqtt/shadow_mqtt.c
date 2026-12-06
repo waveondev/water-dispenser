@@ -82,7 +82,7 @@ static void shadow_send_reported(const char *json_reported_body)
     mqtt_publish_to_server(topic, payload, strlen(payload), 1);
 }
 #endif
-void set_filter_alert_enabled(bool state);
+
 void Set_tare_request(void)
 {
     shadow_mqtt_send(TARE_REQUEST,NULL,false);
@@ -253,6 +253,15 @@ void shadow_mqtt_send(shadow_set_e state, void* data, bool server)
                     (unsigned long)shadow_packet_info.pallo_release.until);
             mqtt_queue_send(AWS_MESSEGE_SHADOW_UPDATE, payload, strlen(payload) + 1);
             break;
+/* ------------------------------------------------------------------ */
+        /* 필터 알림 활성화 여부 (filter_alert_enabled echo)                  */
+        /* ------------------------------------------------------------------ */
+    case FILTER_ALERT_ENABLE:
+        snprintf(payload, PAYLOAD_BUFFER_SIZE, 
+                "{\"state\":{\"reported\":{\"filter_alert_enabled\":%s}}}", 
+                shadow_packet_info.filter_alert_enabled ? "true" : "false");
+        mqtt_queue_send(AWS_MESSEGE_SHADOW_UPDATE, payload, strlen(payload) + 1);
+        break;
         default:
             break;
     }
@@ -410,7 +419,7 @@ bool parse_shadow_get_state(const char *payload, size_t len, shadow_state_info_t
         }
         snprintf(out_info->shadow_packet_info.reboot_request, sizeof(out_info->shadow_packet_info.reboot_request), "%s", item->valuestring);
     }
-// sleep_schedule (배열, 최대 10개 슬롯)
+    // sleep_schedule (배열, 최대 10개 슬롯)
     item = cJSON_GetObjectItem(target, "sleep_schedule");
     if (cJSON_IsArray(item)) {
         int count = cJSON_GetArraySize(item);
@@ -465,34 +474,31 @@ void shadow_mqtt_send_sync_reported(const shadow_state_info_t *shadow_data)
 
     offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset, "{\"state\":{\"reported\":{");
 
-    // 1. current_mode
     if (shadow_data->valid.has_current_mode) {
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
-                           "%s\"current_mode\":%d",
-                           first ? "" : ",",
-                           shadow_packet_info.current_mode);
+                           "%s\"current_mode\":%d", first ? "" : ",", shadow_packet_info.current_mode);
         first = false;
     }
 
-    // 2. sleep_mode
     if (shadow_data->valid.has_sleep_mode) {
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
-                           "%s\"sleep_mode\":%d",
-                           first ? "" : ",",
-                           shadow_packet_info.sleep_mode);
+                           "%s\"sleep_mode\":%d", first ? "" : ",", shadow_packet_info.sleep_mode);
         first = false;
     }
 
-    // 2. sleep_mode
     if (shadow_data->valid.has_access_rssi_threshold) {
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
-                           "%s\"access_rssi_threshold\":%d",
-                           first ? "" : ",",
-                           shadow_packet_info.access_rssi_threshold);
+                           "%s\"access_rssi_threshold\":%d", first ? "" : ",", shadow_packet_info.access_rssi_threshold);
         first = false;
     }
 
-// 5. pallo_release
+    if (shadow_data->valid.has_filter_alert_enabled) {
+        offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
+                           "%s\"filter_alert_enabled\":%s", first ? "" : ",",
+                           shadow_packet_info.filter_alert_enabled ? "true" : "false");
+        first = false;
+    }
+
     if (shadow_data->valid.has_pallo_release) {
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
                            "%s\"pallo_release\":{\"request_id\":\"%s\",\"pallo_id\":\"%s\",\"until\":%lu}",
@@ -502,16 +508,7 @@ void shadow_mqtt_send_sync_reported(const shadow_state_info_t *shadow_data)
                            (unsigned long)shadow_packet_info.pallo_release.until);
         first = false;
     }
-    // 3. filter_alert_enabled
-    if (shadow_data->valid.has_filter_alert_enabled) {
-        offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
-                           "%s\"filter_alert_enabled\":%s",
-                           first ? "" : ",",
-                           shadow_packet_info.filter_alert_enabled ? "true" : "false");
-        first = false;
-    }
 
-    // 4. sleep_schedule (배열)
     if (shadow_data->valid.has_sleep_schedule) {
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
                            "%s\"sleep_schedule\":[", first ? "" : ",");
@@ -532,9 +529,29 @@ void shadow_mqtt_send_sync_reported(const shadow_state_info_t *shadow_data)
         offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset, "]");
     }
 
+    if (shadow_data->valid.has_water_filter_reset) {
+        offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
+                           "%s\"water_filter_reset_ack\":\"%s\",\"water_filter_life_pct\":100",
+                           first ? "" : ",", shadow_packet_info.water_filter_reset_request);
+        first = false;
+    }
+
+    if (shadow_data->valid.has_debris_filter_reset) {
+        offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
+                           "%s\"debris_filter_reset_ack\":\"%s\",\"debris_filter_life_pct\":100",
+                           first ? "" : ",", shadow_packet_info.debris_filter_reset_request);
+        first = false;
+    }
+
+    if (shadow_data->valid.has_reboot_request) {
+        offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset,
+                           "%s\"reboot_ack\":\"%s\"",
+                           first ? "" : ",", shadow_packet_info.reboot_request);
+        first = false;
+    }
+
     offset += snprintf(payload + offset, SYNC_PAYLOAD_SIZE - offset, "}}}");
 
-    // 보낼 항목이 1개라도 있을 때만 한 번 전송
     if (!first && offset > 0 && offset < SYNC_PAYLOAD_SIZE) {
         mqtt_queue_send(AWS_MESSEGE_SHADOW_UPDATE, payload, strlen(payload) + 1);
     }
@@ -544,81 +561,94 @@ void shadow_mqtt_send_sync_reported(const shadow_state_info_t *shadow_data)
 
 void shadow_mqtt_get_accepted_rx_messege(MQTTPublishInfo_t * pPublishInfo)
 {
-    char* Payload = calloc(1,pPublishInfo->payloadLength + 1);
+    char* Payload = calloc(1, pPublishInfo->payloadLength + 1);
     int payload_len = pPublishInfo->payloadLength;
 
-    if(Payload == NULL)
+    if (Payload == NULL)
         return;
-    memcpy(Payload,pPublishInfo->pPayload,  pPublishInfo->payloadLength);
+    memcpy(Payload, pPublishInfo->pPayload, pPublishInfo->payloadLength);
     Payload[pPublishInfo->payloadLength] = 0;
 
-    // int 캐스팅으로 길이를 넘겨주고 버퍼 포인터 전달
     ESP_LOGI(TAG, "Payload Length: %d, Data: %.*s", 
-            (int)payload_len, 
-            (int)payload_len, 
-            (const char *)Payload);
-    shadow_state_info_t shadow_data;
+            (int)payload_len, (int)payload_len, (const char *)Payload);
 
+    shadow_state_info_t shadow_data;
     if (!parse_shadow_get_state((const char *)pPublishInfo->pPayload, pPublishInfo->payloadLength, &shadow_data)) {
         ESP_LOGE(TAG, "Shadow Get 응답 파싱 실패");
         free(Payload);       
         return;
     }
-    Get_Accepted_Init = true;
-    ESP_LOGI(TAG, "=== 부팅 시 Shadow 최신 동기화 완료 (v%u) ===", shadow_data.shadow_packet_info.version);
 
-    // 1. 동작 모드 동기화 (desired: current_mode = 0)
+    Get_Accepted_Init = true;
+    ESP_LOGI(TAG, "=== 부팅 시 Shadow 최신 동기화 시작 (v%u) ===", shadow_data.shadow_packet_info.version);
+
+    app_config_t* app_config = get_app_config();
+    bool need_nvs_save = false;
+
+    // 1. 동작 모드 (current_mode) - 기존 모드와 다를 때만 적용 및 보고
     if (shadow_data.valid.has_current_mode) {
-        ESP_LOGI(TAG, "최신 동작 모드 적용: %d", shadow_packet_info.current_mode);
-        Opmode_Set((uint32_t*)&shadow_packet_info.current_mode);
+        if (app_config->op_mode != shadow_packet_info.current_mode) { // ← app_config 내 실제 필드명으로 맞추세요
+            ESP_LOGI(TAG, "최신 동작 모드 적용: %d", shadow_packet_info.current_mode);
+            uint32_t mode = (uint32_t)shadow_packet_info.current_mode; 
+            Opmode_Set(&mode); 
+        } 
     }
-    // 2. 수면 모드 동기화 (desired: sleep_mode = 0)
+
+    // 2. RSSI 임계값 (access_rssi_threshold)
     if (shadow_data.valid.has_access_rssi_threshold) {
-        app_config_t* app_config = get_app_config();
-        if(app_config->gate_way_rssi_th != shadow_packet_info.access_rssi_threshold)
-        {
+        if (app_config->gate_way_rssi_th != shadow_packet_info.access_rssi_threshold) {
             ESP_LOGI(TAG, "최신 rssi 적용: %d", shadow_packet_info.access_rssi_threshold);
             app_config->gate_way_rssi_th = shadow_packet_info.access_rssi_threshold;
-            app_nvs_save_set();
+            need_nvs_save = true;
         }
     }
-    // 2. 수면 모드 동기화 (desired: sleep_mode = 0)
+
+    // 3. 수면 모드 (sleep_mode)
     if (shadow_data.valid.has_sleep_mode) {
-        app_config_t* app_config = get_app_config();
-        ESP_LOGI(TAG, "최신 수면 모드 적용: %d", shadow_packet_info.sleep_mode);
-        app_config->sleep_mode = shadow_packet_info.sleep_mode;
-        app_nvs_save_set();
-        // 1(예약)은 스케줄 타이머가 판단 (여기서 LED를 건드리면 타이머 prev 상태와 어긋남)
-        if (app_config->sleep_mode == 0 || app_config->sleep_mode == 2)
-            Night_Mode(app_config->sleep_mode == 2);
+        if (app_config->sleep_mode != shadow_packet_info.sleep_mode) {
+            ESP_LOGI(TAG, "최신 수면 모드 적용: %d", shadow_packet_info.sleep_mode);
+            app_config->sleep_mode = shadow_packet_info.sleep_mode;
+            need_nvs_save = true;
+            if (app_config->sleep_mode == 0 || app_config->sleep_mode == 2) {
+                Night_Mode(app_config->sleep_mode == 2);
+            }
+        } 
     }
 
-    // 3. 필터 알림 활성화 여부 동기화 (desired: true)
+    // 4. 필터 알림 여부 (filter_alert_enabled)
     if (shadow_data.valid.has_filter_alert_enabled) {
-        ESP_LOGI(TAG, "필터 알림 옵션 적용: %s", 
-                 shadow_packet_info.filter_alert_enabled ? "true" : "false");
-        set_filter_alert_enabled(shadow_packet_info.filter_alert_enabled);                 
+        if (app_config->filter_alert_enabled != shadow_packet_info.filter_alert_enabled) { // ← 실제 getter/필드명 확인
+            app_config->filter_alert_enabled = shadow_packet_info.filter_alert_enabled;
+            need_nvs_save = true;
+            ESP_LOGI(TAG, "필터 알림 옵션 적용: %s", shadow_packet_info.filter_alert_enabled ? "true" : "false");
+        } 
     }
+
     if (shadow_data.valid.has_sleep_schedule) {
-        app_config_t* app_config = get_app_config();
         uint8_t count = shadow_packet_info.sleep_schedule_count;
-        ESP_LOGI(TAG, "수면 스케줄 적용 (슬롯 %d개)", count);
-        memset(app_config->sleep_schedule, 0, sizeof(app_config->sleep_schedule));
-        memcpy(app_config->sleep_schedule, shadow_packet_info.sleep_schedule, sizeof(sleep_schedule_slot_t) * count);
+        if (count > MAX_SLEEP_SCHEDULES) {
+            count = MAX_SLEEP_SCHEDULES;
+        }
+        sleep_schedule_slot_t temp_sched[MAX_SLEEP_SCHEDULES] = {0};
+        memcpy(temp_sched, shadow_packet_info.sleep_schedule, sizeof(sleep_schedule_slot_t) * count);
+
+        if (memcmp(app_config->sleep_schedule, temp_sched, sizeof(temp_sched)) != 0) {
+            ESP_LOGI(TAG, "수면 스케줄 적용 (슬롯 %d개)", count);
+            memcpy(app_config->sleep_schedule, temp_sched, sizeof(temp_sched));
+            need_nvs_save = true;
+        } 
+    }
+
+    // 변경된 항목이 1개라도 있을 때만 NVS에 한 번에 기록
+    if (need_nvs_save) {
         app_nvs_save_set();
     }
-// 4. Pallo Release 동기화
-    if (shadow_data.valid.has_pallo_release) {
 
-
-    }
+    // valid가 1로 남은(실제 변경된) 항목만 모아서 reported 전송 (모두 0이면 전송 안 함)
     shadow_mqtt_send_sync_reported(&shadow_data);
     print_shadow_packet_info(&shadow_packet_info);
     free(Payload);
-    // ※ 주의: 부팅 직후 get/accepted에 들어있는 reboot_request, tare_request 등은 
-    // 이전 실행 기록일 수 있으므로, 이미 처리된 UUID는 NVS 등과 비교하여 재실행되지 않도록 주의해야 합니다.            
 }
-
 bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *out_info)
 {
     if (payload == NULL || len == 0 || out_info == NULL) {
@@ -628,14 +658,12 @@ bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *ou
 
     memset(out_info, 0, sizeof(shadow_state_info_t));
 
-    // 1. JSON 파싱
     cJSON *root = cJSON_ParseWithLength(payload, len);
     if (root == NULL) {
         ESP_LOGE(TAG, "JSON 파싱 실패! (len: %d)", (int)len);
         return false;
     }
 
-    // 2. 공통 메타 필드 (version, timestamp)
     cJSON *ver_item = cJSON_GetObjectItem(root, "version");
     if (cJSON_IsNumber(ver_item)) {
         shadow_packet_info.version = (uint32_t)ver_item->valuedouble;
@@ -648,7 +676,6 @@ bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *ou
         out_info->shadow_packet_info.timestamp = shadow_packet_info.timestamp;
     }
 
-    // 3. state 오브젝트 진입
     cJSON *state = cJSON_GetObjectItem(root, "state");
     if (state == NULL || !cJSON_IsObject(state)) {
         ESP_LOGE(TAG, "state 오브젝트 누락");
@@ -656,129 +683,99 @@ bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *ou
         return false;
     }
 
-    // 4. 필드별 파싱 (키가 존재하면 무조건 valid=1 세팅)
-
-    // filter_alert_enabled (bool)
+    // 1. filter_alert_enabled (키가 있으면 무조건 valid = 1)
     cJSON *item = cJSON_GetObjectItem(state, "filter_alert_enabled");
     if (cJSON_IsBool(item)) {
         bool val = cJSON_IsTrue(item);
-        out_info->shadow_packet_info.filter_alert_enabled = val;     
-        if(out_info->shadow_packet_info.filter_alert_enabled != shadow_packet_info.filter_alert_enabled)
-        {
-            out_info->valid.has_filter_alert_enabled = 1;
-        }
         shadow_packet_info.filter_alert_enabled = val;
+        out_info->shadow_packet_info.filter_alert_enabled = val;
+        out_info->valid.has_filter_alert_enabled = 1;
     }
-// pallo_release (Object)
+
+    // 2. pallo_release
     cJSON *release_obj = cJSON_GetObjectItem(state, "pallo_release");
     if (cJSON_IsObject(release_obj)) {
         cJSON *f_req_id   = cJSON_GetObjectItem(release_obj, "request_id");
         cJSON *f_pallo_id = cJSON_GetObjectItem(release_obj, "pallo_id");
         cJSON *f_until    = cJSON_GetObjectItem(release_obj, "until");
 
-        // request_id가 유효한 문자열일 때 처리
         if (cJSON_IsString(f_req_id) && f_req_id->valuestring && strlen(f_req_id->valuestring) > 0) {
             pallo_release_t temp_rel = {0};
-
             snprintf(temp_rel.request_id, sizeof(temp_rel.request_id), "%s", f_req_id->valuestring);
 
             if (cJSON_IsString(f_pallo_id) && f_pallo_id->valuestring) {
                 snprintf(temp_rel.pallo_id, sizeof(temp_rel.pallo_id), "%s", f_pallo_id->valuestring);
             }
-
             if (cJSON_IsNumber(f_until)) {
-                // uint32_t는 2038년 이후 오버플로우 방지를 위해 uint64_t 권장 (필요 시 uint32_t로 캐스팅)
                 temp_rel.until = (uint32_t)f_until->valuedouble;
             }
 
-            // 출력 구조체에 복사
             memcpy(&out_info->shadow_packet_info.pallo_release, &temp_rel, sizeof(pallo_release_t));
-
-            // 새로운 request_id일 때만 valid 플래그 세팅 및 전역 캐시 갱신
-            if (strncmp(shadow_packet_info.pallo_release.request_id, temp_rel.request_id, sizeof(temp_rel.request_id)) != 0) {
-                memcpy(&shadow_packet_info.pallo_release, &temp_rel, sizeof(pallo_release_t));
-                out_info->valid.has_pallo_release = 1;
-            }
+            memcpy(&shadow_packet_info.pallo_release, &temp_rel, sizeof(pallo_release_t));
+            out_info->valid.has_pallo_release = 1;
         }
     }
-    // sleep_mode (int)
+
+    // 3. access_rssi_threshold
     item = cJSON_GetObjectItem(state, "access_rssi_threshold");
     if (cJSON_IsNumber(item)) {
         int val = item->valueint;
-        out_info->shadow_packet_info.access_rssi_threshold = val;     
-        if(out_info->shadow_packet_info.access_rssi_threshold != shadow_packet_info.access_rssi_threshold)
-        {
-            out_info->valid.has_access_rssi_threshold = 1;
-        }
         shadow_packet_info.access_rssi_threshold = val;
+        out_info->shadow_packet_info.access_rssi_threshold = val;
+        out_info->valid.has_access_rssi_threshold = 1;
     }
 
-
-    // sleep_mode (int)
+    // 4. sleep_mode
     item = cJSON_GetObjectItem(state, "sleep_mode");
     if (cJSON_IsNumber(item)) {
         int val = item->valueint;
-        out_info->shadow_packet_info.sleep_mode = val;     
-        if(out_info->shadow_packet_info.sleep_mode != shadow_packet_info.sleep_mode)
-        {
-            out_info->valid.has_sleep_mode = 1;
-        }
         shadow_packet_info.sleep_mode = val;
+        out_info->shadow_packet_info.sleep_mode = val;
+        out_info->valid.has_sleep_mode = 1;
     }
 
-    // current_mode (int)
+    // 5. current_mode
     item = cJSON_GetObjectItem(state, "current_mode");
     if (cJSON_IsNumber(item)) {
         int val = item->valueint;
-        out_info->shadow_packet_info.current_mode = val;     
-        if(out_info->shadow_packet_info.current_mode != shadow_packet_info.current_mode)
-        {
-            out_info->valid.has_current_mode = 1;
-        }
         shadow_packet_info.current_mode = val;
+        out_info->shadow_packet_info.current_mode = val;
+        out_info->valid.has_current_mode = 1;
     }
 
-    // tare_request (UUID string)
+    // 6. tare_request (키가 있으면 무조건 valid = 1)
     item = cJSON_GetObjectItem(state, "tare_request");
     if (cJSON_IsString(item) && item->valuestring && strlen(item->valuestring) > 0) {
-        // UUID는 이전과 다를 때만 액션을 수행해야 하므로 비교 유지
-        if (strncmp(shadow_packet_info.tare_request, item->valuestring, sizeof(shadow_packet_info.tare_request)) != 0) {
-            snprintf(shadow_packet_info.tare_request, sizeof(shadow_packet_info.tare_request), "%s", item->valuestring);
-            out_info->valid.has_tare_request = 1; // 새로운 요청일 때만 1
-        }
+        snprintf(shadow_packet_info.tare_request, sizeof(shadow_packet_info.tare_request), "%s", item->valuestring);
         snprintf(out_info->shadow_packet_info.tare_request, sizeof(out_info->shadow_packet_info.tare_request), "%s", item->valuestring);
+        out_info->valid.has_tare_request = 1;
     }
 
-    // water_filter_reset_request (UUID string)
+    // 7. water_filter_reset_request
     item = cJSON_GetObjectItem(state, "water_filter_reset_request");
     if (cJSON_IsString(item) && item->valuestring && strlen(item->valuestring) > 0) {
-        if (strncmp(shadow_packet_info.water_filter_reset_request, item->valuestring, sizeof(shadow_packet_info.water_filter_reset_request)) != 0) {
-            snprintf(shadow_packet_info.water_filter_reset_request, sizeof(shadow_packet_info.water_filter_reset_request), "%s", item->valuestring);
-            out_info->valid.has_water_filter_reset = 1;
-        }
+        snprintf(shadow_packet_info.water_filter_reset_request, sizeof(shadow_packet_info.water_filter_reset_request), "%s", item->valuestring);
         snprintf(out_info->shadow_packet_info.water_filter_reset_request, sizeof(out_info->shadow_packet_info.water_filter_reset_request), "%s", item->valuestring);
+        out_info->valid.has_water_filter_reset = 1;
     }
 
-    // debris_filter_reset_request (UUID string)
+    // 8. debris_filter_reset_request
     item = cJSON_GetObjectItem(state, "debris_filter_reset_request");
     if (cJSON_IsString(item) && item->valuestring && strlen(item->valuestring) > 0) {
-        if (strncmp(shadow_packet_info.debris_filter_reset_request, item->valuestring, sizeof(shadow_packet_info.debris_filter_reset_request)) != 0) {
-            snprintf(shadow_packet_info.debris_filter_reset_request, sizeof(shadow_packet_info.debris_filter_reset_request), "%s", item->valuestring);
-            out_info->valid.has_debris_filter_reset = 1;
-        }
+        snprintf(shadow_packet_info.debris_filter_reset_request, sizeof(shadow_packet_info.debris_filter_reset_request), "%s", item->valuestring);
         snprintf(out_info->shadow_packet_info.debris_filter_reset_request, sizeof(out_info->shadow_packet_info.debris_filter_reset_request), "%s", item->valuestring);
+        out_info->valid.has_debris_filter_reset = 1;
     }
 
-    // reboot_request (UUID string)
+    // 9. reboot_request
     item = cJSON_GetObjectItem(state, "reboot_request");
     if (cJSON_IsString(item) && item->valuestring && strlen(item->valuestring) > 0) {
-        if (strncmp(shadow_packet_info.reboot_request, item->valuestring, sizeof(shadow_packet_info.reboot_request)) != 0) {
-            snprintf(shadow_packet_info.reboot_request, sizeof(shadow_packet_info.reboot_request), "%s", item->valuestring);
-            out_info->valid.has_reboot_request = 1;
-        }
+        snprintf(shadow_packet_info.reboot_request, sizeof(shadow_packet_info.reboot_request), "%s", item->valuestring);
         snprintf(out_info->shadow_packet_info.reboot_request, sizeof(out_info->shadow_packet_info.reboot_request), "%s", item->valuestring);
+        out_info->valid.has_reboot_request = 1;
     }
-// sleep_schedule (Array, 최대 10개)
+
+    // 10. sleep_schedule
     cJSON *sched_arr = cJSON_GetObjectItem(state, "sleep_schedule");
     if (cJSON_IsArray(sched_arr)) {
         sleep_schedule_slot_t temp_sched[MAX_SLEEP_SCHEDULES] = {0};
@@ -786,13 +783,8 @@ bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *ou
 
         cJSON *elem = NULL;
         cJSON_ArrayForEach(elem, sched_arr) {
-            if (count >= MAX_SLEEP_SCHEDULES) {
-                ESP_LOGW(TAG, "sleep_schedule 최대 개수(%d) 초과, 나머지 무시", MAX_SLEEP_SCHEDULES);
-                break;
-            }
-            if (!cJSON_IsObject(elem)) {
-                continue;
-            }
+            if (count >= MAX_SLEEP_SCHEDULES) break;
+            if (!cJSON_IsObject(elem)) continue;
 
             cJSON *f_slot_id   = cJSON_GetObjectItem(elem, "slot_id");
             cJSON *f_enabled   = cJSON_GetObjectItem(elem, "enabled");
@@ -813,20 +805,13 @@ bool parse_shadow_state(const char *payload, size_t len, shadow_state_info_t *ou
             count++;
         }
 
-        // 출력 구조체에 복사
         memcpy(out_info->shadow_packet_info.sleep_schedule, temp_sched, sizeof(temp_sched));
         out_info->shadow_packet_info.sleep_schedule_count = count;
-
-        // 이전 상태와 개수 또는 슬롯 데이터가 다를 때만 valid 플래그 세팅
-        if (shadow_packet_info.sleep_schedule_count != count ||
-            memcmp(shadow_packet_info.sleep_schedule, temp_sched, sizeof(temp_sched)) != 0) {
-            out_info->valid.has_sleep_schedule = 1;
-        }
-
-        // 전역 상태 캐시 갱신
         memcpy(shadow_packet_info.sleep_schedule, temp_sched, sizeof(temp_sched));
         shadow_packet_info.sleep_schedule_count = count;
+        out_info->valid.has_sleep_schedule = 1;
     }
+
     cJSON_Delete(root);
     return true;
 }
@@ -848,119 +833,94 @@ void shadow_mqtt_update_delta_rx_messege(MQTTPublishInfo_t * pPublishInfo)
     memcpy(Payload, pPublishInfo->pPayload, pPublishInfo->payloadLength);
     Payload[pPublishInfo->payloadLength] = 0;
 
-    ESP_LOGI(TAG, "Payload Length: %d, Data: %.*s", 
-            (int)payload_len, 
-            (int)payload_len, 
-            (const char *)Payload);
+    ESP_LOGI(TAG, "Payload Length: %d, Data: %.*s",
+            (int)payload_len, (int)payload_len, (const char *)Payload);
 
     if (!parse_shadow_state((const char *)Payload, payload_len, &shadow_data)) {
         ESP_LOGE(TAG, "Shadow Payload 파싱 실패");
-        free(Payload); // 메모리 누수 방지
+        free(Payload);
         return;
     }
 
+    bool need_nvs_save = false;
+    app_config_t* app_config = get_app_config();
+
     if (shadow_data.valid.has_access_rssi_threshold) {
-        app_config_t* app_config = get_app_config();
-        ESP_LOGI(TAG, "새로운 rssi 반영: %d", shadow_data.shadow_packet_info.access_rssi_threshold);
-        app_config->gate_way_rssi_th = shadow_data.shadow_packet_info.access_rssi_threshold;
-        app_nvs_save_set();
-        shadow_mqtt_send(ACCESS_RSSI_ENABLED, NULL, false);        
+        if (app_config->gate_way_rssi_th != shadow_data.shadow_packet_info.access_rssi_threshold) {
+            app_config->gate_way_rssi_th = shadow_data.shadow_packet_info.access_rssi_threshold;
+            need_nvs_save = true;
+        }
     }
-    // 값이 실제로 변경된 항목만 들어옴
+
     if (shadow_data.valid.has_filter_alert_enabled) {
-        ESP_LOGI(TAG, "새로운 Filter Alert 반영: %s", 
-                 shadow_data.shadow_packet_info.filter_alert_enabled ? "true" : "false");
-        set_filter_alert_enabled(shadow_packet_info.filter_alert_enabled ? true : false);
-        shadow_mqtt_send(FILTER_ALERT_ENABLE, NULL, false);        
+        if (app_config->filter_alert_enabled != shadow_packet_info.filter_alert_enabled) {
+            app_config->filter_alert_enabled = shadow_packet_info.filter_alert_enabled;
+            need_nvs_save = true;
+        }
     }
 
     if (shadow_data.valid.has_sleep_mode) {
-        app_config_t* app_config = get_app_config();
-        ESP_LOGI(TAG, "새로운 Sleep Mode 반영: %d", shadow_data.shadow_packet_info.sleep_mode);
-
-        app_config->sleep_mode = shadow_packet_info.sleep_mode;
-        app_nvs_save_set();
-        if(app_config->sleep_mode == 0 || app_config->sleep_mode == 2)
-            Night_Mode(app_config->sleep_mode == 0 ? false : true);        
-        shadow_mqtt_send(SLEEP_MODE, NULL, false);        
+        if (app_config->sleep_mode != shadow_packet_info.sleep_mode) {
+            app_config->sleep_mode = shadow_packet_info.sleep_mode;
+            need_nvs_save = true;
+            if (app_config->sleep_mode == 0 || app_config->sleep_mode == 2) {
+                Night_Mode(app_config->sleep_mode == 0 ? false : true);
+            }
+        }
     }
+
     if (shadow_data.valid.has_pallo_release) {
         uint8_t mac[6] = {0};
         const char *mac_str = shadow_data.shadow_packet_info.pallo_release.pallo_id;
-
-        if (strncmp(mac_str, "PALLO_", 6) == 0) {
-            mac_str += 6; // "PALLO_" 건너뛰기
-        }
+        if (strncmp(mac_str, "PALLO_", 6) == 0) mac_str += 6;
 
         if (sscanf(mac_str, "%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx",
                    &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == 6) {
-            ESP_LOGI(TAG, "새로운 Pallo Release 요청 처리: req_id=%s, MAC=%02X:%02X:%02X:%02X:%02X:%02X, until=%lu",
-                     shadow_data.shadow_packet_info.pallo_release.request_id,
-                     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-                     (unsigned long)shadow_data.shadow_packet_info.pallo_release.until);
-            black_list_init(mac,60);
-            shadow_mqtt_send(PALLO_RELEASE, NULL, false);   
+            black_list_init(mac, 60);
         } else {
             ESP_LOGE(TAG, "잘못된 pallo_id 형식: %s", shadow_data.shadow_packet_info.pallo_release.pallo_id);
+            shadow_data.valid.has_pallo_release = 0; // 형식 오류 시 ACK 전송 제외
         }
     }
-    // 🌟 추가된 Sleep Schedule 출력 블록
+
     if (shadow_data.valid.has_sleep_schedule) {
         uint8_t count = shadow_data.shadow_packet_info.sleep_schedule_count;
-        ESP_LOGI(TAG, "새로운 Sleep Schedule 반영 (총 %d개 슬롯):", count);
-        app_config_t* app_config = get_app_config();
-        for (uint8_t i = 0; i < MAX_SLEEP_SCHEDULES; i++) {
-            memset(&app_config->sleep_schedule[i],0,sizeof(sleep_schedule_slot_t));
-        }
-        for (uint8_t i = 0; i < count; i++) {
-            sleep_schedule_slot_t *slot = &shadow_data.shadow_packet_info.sleep_schedule[i];
-            memcpy(&app_config->sleep_schedule[i],slot,sizeof(sleep_schedule_slot_t));
-            ESP_LOGI(TAG, "  [%d] slot_id: %d | enabled: %s | %02d:%02d ~ %02d:%02d | days_of_week: 0x%02X (%d)",
-                     i,
-                     app_config->sleep_schedule[i].slot_id,
-                     app_config->sleep_schedule[i].enabled ? "true" : "false",
-                     app_config->sleep_schedule[i].start_hour,
-                     app_config->sleep_schedule[i].start_minute,
-                     app_config->sleep_schedule[i].end_hour,
-                     app_config->sleep_schedule[i].end_minute,
-                     app_config->sleep_schedule[i].days_of_week,
-                     app_config->sleep_schedule[i].days_of_week);
-        }
-        app_nvs_save_set();
-        shadow_mqtt_send(SLEEP_SCHEDULE,NULL,false);
-        // 필요 시 실제 스케줄 저장/적용 함수 및 shadow_mqtt_send 호출 추가
+        memset(app_config->sleep_schedule, 0, sizeof(app_config->sleep_schedule));
+        memcpy(app_config->sleep_schedule, shadow_data.shadow_packet_info.sleep_schedule, sizeof(sleep_schedule_slot_t) * count);
+        need_nvs_save = true;
     }
 
     if (shadow_data.valid.has_current_mode) {
-        ESP_LOGI(TAG, "새로운 Current Mode 반영: %d", shadow_data.shadow_packet_info.current_mode);
-        shadow_packet_info.current_mode = shadow_data.shadow_packet_info.current_mode;
-        Opmode_Set((uint32_t*)&shadow_packet_info.current_mode);        
+        uint32_t mode = (uint32_t)shadow_packet_info.current_mode;
+        Opmode_Set(&mode);
+        // 참고: Opmode_Set() 내부에서 이미 reported를 보낸다면 아래 줄을 추가해 중복 전송 방지
+        // shadow_data.valid.has_current_mode = 0;
     }
 
     if (shadow_data.valid.has_debris_filter_reset) {
-        ESP_LOGI(TAG, "새로운 이물질 필터 리셋 요청 처리: %s", shadow_data.shadow_packet_info.debris_filter_reset_request);
         motor_change();
-        shadow_mqtt_send(DEBRIS_FILTER_RESET, NULL, false);      
     }
 
     if (shadow_data.valid.has_water_filter_reset) {
-        ESP_LOGI(TAG, "새로운 정수 필터 리셋 요청 처리: %s", shadow_data.shadow_packet_info.water_filter_reset_request);
         filter_change();
-        shadow_mqtt_send(WATER_FILETER_RESET, NULL, false);                      
     }
 
     if (shadow_data.valid.has_tare_request) {
-        ESP_LOGI(TAG, "새로운 영점 조절 요청 처리: %s", shadow_data.shadow_packet_info.tare_request);
-        HX711_cal_init(1);
+        HX711_cal_init(1); // 영점 완료 후 Set_tare_request()에서 별도 전송
     }
 
     if (shadow_data.valid.has_reboot_request) {
-        ESP_LOGI(TAG, "새로운 재부팅 요청 처리: %s", shadow_data.shadow_packet_info.reboot_request);
         set_reset_flag();
-        shadow_mqtt_send(REBOOT_REQUEST, NULL, false);  
     }
 
-    free(Payload); // 메모리 누수 방지
+    if (need_nvs_save) {
+        app_nvs_save_set();
+    }
+
+    // 내려온 항목들만 모아서 reported로 한 번에 전송
+    shadow_mqtt_send_sync_reported(&shadow_data);
+
+    free(Payload);
 }
 
 //펌웨어 파일 전송 

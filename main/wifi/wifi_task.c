@@ -35,6 +35,12 @@ EventGroupHandle_t s_wifi_event_group;
 static int s_retry_num = 0;
 #define MAXIMUM_RETRY  5
 static bool s_allow_reconnect = true; // 💡 자동 재연결 허용 플래그
+// 백그라운드 이벤트 핸들러
+#include "esp_timer.h"
+
+#define WIFI_RECONNECT_DELAY_US   (3LL * 60LL * 1000000LL)
+
+static esp_timer_handle_t s_wifi_retry_timer;
 void start_ntp_retry_timer(void);
 /**
  * @brief 기존 Wi-Fi 연결을 안전하게 끊습니다.
@@ -43,11 +49,17 @@ void start_ntp_retry_timer(void);
 void Wifi_Disconnect(void)
 {
     wifi_ap_record_t ap_info;
-    esp_err_t status = esp_wifi_sta_get_ap_info(&ap_info);
 
+    ESP_LOGI(TAG, "기존 Wi-Fi 연결 및 재시도 타이머를 중단합니다...");
+    s_allow_reconnect = false;
+    
+    // 1. 백그라운드 30분 재시도 타이머가 돌고 있다면 중지
+    if (s_wifi_retry_timer != NULL && esp_timer_is_active(s_wifi_retry_timer)) {
+        esp_timer_stop(s_wifi_retry_timer);
+    }
+    esp_err_t status = esp_wifi_sta_get_ap_info(&ap_info);
     if (status == ESP_OK) {
         ESP_LOGI(TAG, "현재 연결된 AP가 존재합니다. 연결을 해제합니다...");
-        s_allow_reconnect = false;
         esp_wifi_disconnect();
         // 끊어질 시간을 잠깐 부여
         vTaskDelay(pdMS_TO_TICKS(500)); 
@@ -62,8 +74,6 @@ void Wifi_Disconnect(void)
  */
 void Wifi_Connect(const char* target_ssid, const char* target_password)
 {
-
-
     // 1. 만약 어딘가 연결되어 있다면 먼저 끊어줍니다.
     Wifi_Disconnect();
 
@@ -87,6 +97,7 @@ void Wifi_Connect(const char* target_ssid, const char* target_password)
     // 5. 이전에 남아있던 성공/실패 찌꺼기 비트를 깨끗하게 지웁니다.
     xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
     s_retry_num = 0;
+    s_allow_reconnect = true;
     // 6. 연결 시작! (이벤트 핸들러가 백그라운드에서 동작하기 시작함)
     esp_wifi_connect();
 
@@ -107,7 +118,7 @@ void Wifi_Connect(const char* target_ssid, const char* target_password)
         ESP_LOGE(TAG, "새 AP 연결 실패 (비밀번호 오류 또는 AP 없음)!");
     } else {
         ESP_LOGE(TAG, "새 AP 연결 타임아웃! (15초 초과)");
-        esp_wifi_disconnect(); // 타임아웃 났으니 연결 시도 중단
+       // esp_wifi_disconnect(); // 타임아웃 났으니 연결 시도 중단
     }
 
 }
@@ -486,17 +497,12 @@ void sntp_init_and_sync(void) {
     esp_sntp_init();
     start_ntp_retry_timer();
 }
-// 백그라운드 이벤트 핸들러
-#include "esp_timer.h"
 
-#define WIFI_RECONNECT_DELAY_US   (30LL * 60LL * 1000000LL)
-
-static esp_timer_handle_t s_wifi_retry_timer;
 
 
 static void wifi_retry_timer_callback(void *arg)
 {
-    ESP_LOGI(TAG, "30분 경과, WiFi 재연결 시작");
+    ESP_LOGI(TAG, "3분 경과, WiFi 재연결 시작");
 
     s_retry_num = 0;
 

@@ -17,7 +17,7 @@
 #include "driver/i2c.h"
 #include "esp_log.h"
 #include "app_adc.h"
-
+#include "app_HX711.h"
 
 #define MOTOR_TASK_STACK_SIZE (configMINIMAL_STACK_SIZE * 1)
 
@@ -43,7 +43,7 @@ static esp_timer_handle_t Motor_used_timer;
 
 // 백그라운드 태스크 및 진행 상태 감시용 전역 변수
 static TaskHandle_t xMotorBoostTaskHandle = NULL;
-static bool filter_alert_enabled = false;
+
 // 큐 핸들 변수 선언
 SemaphoreHandle_t motor_semaphore = NULL;
 static uint32_t* Motor_Used_Time;
@@ -55,6 +55,9 @@ static int start_count = 1;
 static int start_off_time = 90;
 static int start_on_time = 5000;
 static uint32_t empty_count = 0;
+static float empty_weight = 0.0f;
+
+
 void water_empty_count_clear(void)
 {
     empty_count = 0;
@@ -70,10 +73,6 @@ void motor_start_set(int count,int off_time, int on_time)
     printf("count = %d, off time = %d, on time = %d",count, off_time, on_time);
 }
 
-void set_filter_alert_enabled(bool state)
-{
-    filter_alert_enabled = state;
-}
 void motor_change(void)
 {
     (*Motor_Used_Time) = 0;
@@ -92,13 +91,13 @@ void filter_change(void)
 }
 static void motor_used_timer_callback(void* arg)
 {
-    if(Water_empty_enable())
+    if(Water_empty_enable() || current_target_percentage == 0)
         return;
     app_config_t* app_config = get_app_config();
     (*Motor_Used_Time)++;
     if(*Motor_Used_Time >= (app_config->moter_life_days *SECONDS_IN_DAYS) )
     {
-        if(filter_alert_enabled == true)
+        if(app_config->filter_alert_enabled == true)
         {
             water_fault_enable(WATER_FILTER_WATER_EX);
             led_bit_enable(FILTER_WATER_BIT);
@@ -113,7 +112,7 @@ static void motor_used_timer_callback(void* arg)
     (*Filter_Used_Time)++;
     if(*Filter_Used_Time >= (app_config->filter_life_days *SECONDS_IN_DAYS) )
     {
-        if(filter_alert_enabled == true)
+        if(app_config->filter_alert_enabled == true)
         {        
             water_fault_enable(WATER_FILTER_DEBRIS_EX);
             led_bit_enable(FILTER_DEBRIS_BIT);
@@ -170,6 +169,7 @@ static void motor_boost_task(void *pvParameters)
             if(current_target_percentage)
             {
                     gpio_set_level(MOTOR_IN1_GPIO, 1);   
+                    vTaskDelay(1000);
                     #if 0
                     vTaskDelay(pdMS_TO_TICKS(4000)); // 정확히 1초(1000ms)만 대기      
                     for(int z = 0; z < start_count;z++)
@@ -215,26 +215,47 @@ static void motor_boost_task(void *pvParameters)
                     write_nvs_motor_en_flag(motor_en);
                 }
                 if(empty_count)
-                empty_count--;
+                    empty_count--;
             }                
-            if(empty_count >= 5)
-            {
-
-                if(!led_bit_status(WATER_EMPTY_BIT))
-                {
-                    led_bit_enable(WATER_EMPTY_BIT);
-                    water_fault_enable(WATER_EMPTY_FAULT);
-                }       
-            }
-            else
-            {
-                if(led_bit_status(WATER_EMPTY_BIT))
-                {
-                    led_bit_disable(WATER_EMPTY_BIT);
-                    water_fault_disable(WATER_EMPTY_FAULT);
-                }                    
-            }            
         }
+
+        if(empty_count >= 10)
+        {
+            //current_target_percentage = 0;
+            //start_motor_with_boost(100,0);  
+            gpio_set_level(MOTOR_IN1_GPIO, 0);
+            if(!led_bit_status(WATER_EMPTY_BIT))
+            {
+                empty_weight = loadcell_data_get();
+                led_bit_enable(WATER_EMPTY_BIT);
+                water_fault_enable(WATER_EMPTY_FAULT);
+            }        
+
+        }
+        else if(empty_count == 0)
+        {
+            if(led_bit_status(WATER_EMPTY_BIT))
+            {
+                led_bit_disable(WATER_EMPTY_BIT);
+                water_fault_disable(WATER_EMPTY_FAULT);
+            }         
+        }
+// WATER_EMPTY 상태일 때 기준 무게(empty_weight) 대비 ±100g 이상 변화 감지
+        if(led_bit_status(WATER_EMPTY_BIT))
+        {
+            int32_t current_weight = loadcell_data_get(); // float면 float으로 변경
+            int32_t diff = current_weight - empty_weight;
+
+            if(diff >= 50 || diff <= -50)
+            {
+                ESP_LOGI(TAG, "무게 변화 감지! 기준: %ld, 현재: %ld (차이: %ld)",
+                         (long)empty_weight, (long)current_weight, (long)diff);
+
+                gpio_set_level(MOTOR_IN1_GPIO, 1);   
+                vTaskDelay(1000);
+            }
+        }
+        ESP_LOGI(TAG,"empty_count = %d",empty_count);
     }
 }
 
@@ -285,15 +306,21 @@ void init_motor_ledc(bool qc_mode) {
     gpio_config(&io_conf);    
     gpio_set_level(PUMP_EN, 1); 
     #else
-    gpio_config_t io_conf = {                   
-        .pin_bit_mask =(1ULL << MOTOR_IN1_GPIO),             // 설정할 GPIO 핀 15, 16, 2 지정
-        .mode = GPIO_MODE_OUTPUT,             // 출력 모드로 설정
-        .pull_up_en = GPIO_PULLUP_DISABLE,    // 내부 풀업 비활성화
-        .pull_down_en = GPIO_PULLDOWN_DISABLE, // 내부 풀다운 활성화 (기본 LOW 상태 유지)
-        .intr_type = GPIO_INTR_DISABLE,       // 인터럽트 사용 안 함
-    };
-    gpio_config(&io_conf);    
-    gpio_set_level(MOTOR_IN1_GPIO, 0);     
+        // 1. gpio_config() 사용 시
+        gpio_config_t io_conf = {
+            .pin_bit_mask = (1ULL << MOTOR_IN1_GPIO),
+            .mode = GPIO_MODE_INPUT_OUTPUT, // OUTPUT 대신 INPUT_OUTPUT 사용
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE
+        };
+        gpio_config(&io_conf);
+
+        // 또는 gpio_set_direction() 사용 시
+        gpio_set_direction(MOTOR_IN1_GPIO, GPIO_MODE_INPUT_OUTPUT);
+
+        // 2. 이제 출력 후 바로 읽기 가능
+        gpio_set_level(MOTOR_IN1_GPIO, 0);
 
     #endif
 
